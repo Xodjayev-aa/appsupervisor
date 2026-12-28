@@ -44,7 +44,7 @@ uses Supabase keys, so no anon key is needed.
    |---|---|
    | `SUPABASE_URL` | Your Supabase **Project URL** from step 1.3, e.g. `https://abcdefghijklmnopqrst.supabase.co` |
    | `SUPABASE_SERVICE_KEY` | Your Supabase **`service_role`** key from step 1.3 (note: Supabase calls it `service_role`, this codebase calls the env var `SUPABASE_SERVICE_KEY`) |
-   | `APP_ACCESS_TOKEN` | A long random password **you invent** — the web-app login token. It also derives the Telegram/Uptime webhook secrets, so make it strong and keep it secret, e.g. `openssl rand -hex 32` |
+   | `APP_ACCESS_TOKEN` | A long random password **you invent** — the **owner** login token (invited people use email codes instead, see §3). It also derives the Telegram/Uptime webhook secrets and signs user sessions, so make it strong and keep it secret, e.g. `openssl rand -hex 32` |
 
 3. **Redeploy** after adding them (**Deployments → ⋯ → Redeploy**) — already-running functions
    don’t pick up new env vars. Check `https://<your-domain>/api/health` → `{"ok": true, "db": "up"}`.
@@ -57,6 +57,21 @@ never in code): Groq/OpenAI-compatible AI key (+ optional base URL/models), GitH
 Vercel token (+ team ID), UptimeRobot API key, Telegram bot token + your Telegram user ID.
 Use each field’s **Test** button to verify it. Secrets are write-only in the UI
 (the server only ever returns “set” + last-4 hint).
+
+### Allowed people (email login codes)
+
+Other people don’t need your owner token. In the Vault’s **Allowed people** section, invite
+their email. They then sign in at **Email code** on the login screen: they enter their email,
+get a 6-digit code (valid 15 minutes, 5 attempts, single-use — only an HMAC hash is stored),
+and receive a 30-day user session. User sessions can use the shared workspace/chat, but the
+Vault, all key/settings endpoints, invite management, webhook setup and project deletion are
+**owner-only** (403). The owner can revoke an email anytime.
+
+Email delivery uses [Resend](https://resend.com) (BYOK): add a Resend API key in the Vault
+(and optionally a verified “from” address in `mail_from`; the default `onboarding@resend.app`
+sender only delivers to the Resend account owner’s email). **Without** a Resend key configured,
+no email is sent and the Vault shows the code to the owner instead, so the owner can forward
+it manually — inviting still works end-to-end.
 
 ## 4. Telegram webhook
 

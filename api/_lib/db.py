@@ -4,10 +4,10 @@ from datetime import datetime, timezone
 from typing import Any
 import httpx
 
-SECRET_KEYS = {"ai_api_key", "github_token", "vercel_token", "uptime_api_key", "telegram_bot_token"}
+SECRET_KEYS = {"ai_api_key", "github_token", "vercel_token", "uptime_api_key", "telegram_bot_token", "resend_api_key"}
 PLAIN_KEYS = {
     "ai_base_url", "planner_model", "coder_model", "telegram_user_id",
-    "vercel_team_id", "active_project_id", "pending_fix",
+    "vercel_team_id", "active_project_id", "pending_fix", "mail_from",
 }
 ALL_KEYS = SECRET_KEYS | PLAIN_KEYS
 
@@ -99,6 +99,29 @@ async def active_project(settings: dict | None = None) -> dict | None:
 async def log_chat(role: str, content: str, source: str = "web", project_id: str | None = None, meta: dict | None = None):
     return await insert("chat_history", {"role": role, "content": content, "source": source,
                                          "project_id": project_id, "meta": meta or {}})
+
+
+# ---- access users (email-code login; only a hash of the code is ever stored) ----
+async def get_access_user(email: str) -> dict | None:
+    rows = await select("access_users", email=f"eq.{email}", limit="1")
+    return rows[0] if rows else None
+
+
+async def save_access_code(email: str, code_hash: str, expires_at: str) -> None:
+    patch = {"code_hash": code_hash, "code_expires_at": expires_at, "attempts": 0, "revoked": False}
+    if await get_access_user(email):
+        await update("access_users", {"email": email}, patch)
+    else:
+        await insert("access_users", {"email": email, **patch})
+
+
+async def list_access_users() -> list[dict]:
+    return await select("access_users", select="email,revoked,created_at,last_login_at", order="created_at.asc")
+
+
+async def revoke_access_user(email: str) -> None:
+    await update("access_users", {"email": email},
+                 {"revoked": True, "code_hash": None, "code_expires_at": None, "attempts": 0})
 
 
 async def log_tool(tool: str, args: dict, summary: str, ok: bool, project_id: str | None):

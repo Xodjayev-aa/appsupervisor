@@ -1,8 +1,14 @@
 """AppSupervisor API: FastAPI entrypoint for Vercel Serverless (api/index.py)."""
+import base64
 import hashlib
 import hmac
+import json
 import os
+import re
+import secrets
 import sys
+import time
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "_lib"))
 
@@ -12,6 +18,7 @@ from pydantic import BaseModel  # noqa: E402
 import agent  # noqa: E402
 import connections  # noqa: E402
 import db  # noqa: E402
+import email_tools as mailer  # noqa: E402
 import supervisor_audit as audit  # noqa: E402
 import telegram_webhook as tgw  # noqa: E402
 import uptime_tools as ut  # noqa: E402
@@ -32,11 +39,61 @@ def _safe_eq(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode("utf-8", "replace"), b.encode("utf-8", "replace"))
 
 
-async def auth(authorization: str = Header(default="")):
+def _is_master(given: str) -> bool:
     expected = os.environ.get("APP_ACCESS_TOKEN", "")
+    return bool(expected) and _safe_eq(given.strip(), expected)
+
+
+def _make_session(email: str) -> str:
+    """Stateless user session token: v1.<payload_b64>.<hmac sig>, signed with APP_ACCESS_TOKEN."""
+    raw = os.environ.get("APP_ACCESS_TOKEN", "")
+    if not raw:
+        raise HTTPException(503, "APP_ACCESS_TOKEN env var is not set")
+    payload = {"email": email, "role": "user", "exp": int(time.time()) + 30 * 86400}
+    b64 = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+    sig = hmac.new(raw.encode(), f"user:{b64}".encode(), hashlib.sha256).hexdigest()
+    return f"v1.{b64}.{sig}"
+
+
+def _verify_session(token: str) -> dict | None:
+    raw = os.environ.get("APP_ACCESS_TOKEN", "")
+    if not raw:
+        return None
+    parts = token.strip().split(".")
+    if len(parts) != 3 or parts[0] != "v1":
+        return None
+    expected_sig = hmac.new(raw.encode(), f"user:{parts[1]}".encode(), hashlib.sha256).hexdigest()
+    if not _safe_eq(parts[2], expected_sig):
+        return None
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or payload.get("role") != "user" or int(payload.get("exp") or 0) <= int(time.time()):
+        return None
+    return payload
+
+
+def _bearer(authorization: str) -> str:
     scheme, _, given = authorization.partition(" ")
-    if not expected or scheme.lower() != "bearer" or not _safe_eq(given.strip(), expected):
+    return given.strip() if scheme.lower() == "bearer" else ""
+
+
+async def auth(authorization: str = Header(default="")):
+    """Owner (master token) or an email-code user session."""
+    given = _bearer(authorization)
+    if not given or not (_is_master(given) or _verify_session(given)):
         raise HTTPException(401, "Unauthorized")
+
+
+async def auth_owner(authorization: str = Header(default="")):
+    """Master token only. User sessions get 403; missing/bad tokens get 401."""
+    given = _bearer(authorization)
+    if given and _is_master(given):
+        return
+    if given and _verify_session(given):
+        raise HTTPException(403, "Owner access required")
+    raise HTTPException(401, "Unauthorized")
 
 
 @app.exception_handler(Exception)
@@ -53,6 +110,122 @@ async def health():
         return {"ok": True, "db": "up"}
     except Exception as e:
         raise HTTPException(503, f"db down: {str(e)[:100]}")
+
+
+# ---------- email access codes (invited users) ----------
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+CODE_TTL_MINUTES = 15
+CODE_MAX_ATTEMPTS = 5
+
+
+class EmailIn(BaseModel):
+    email: str
+
+
+class VerifyIn(BaseModel):
+    email: str
+    code: str
+
+
+def _norm_email(email: str, *, strict: bool = True) -> str:
+    e = (email or "").strip().lower()
+    if strict and not EMAIL_RE.match(e):
+        raise HTTPException(400, "Enter a valid email address")
+    return e
+
+
+def _code_hash(email: str, code: str) -> str:
+    raw = os.environ.get("APP_ACCESS_TOKEN", "")
+    if not raw:
+        raise HTTPException(503, "APP_ACCESS_TOKEN env var is not set")
+    return hmac.new(raw.encode(), f"code:{email}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
+def _parse_dt(value):
+    if not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+async def _issue_code(email: str) -> str:
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=CODE_TTL_MINUTES)).isoformat()
+    await db.save_access_code(email, _code_hash(email, code), expires)
+    return code
+
+
+async def _send_code(email: str, code: str, settings: dict, request: Request | None = None) -> dict:
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host")) if request else ""
+    try:
+        return await mailer.send_access_code(settings, email, code, f"https://{host}" if host else "")
+    except Exception as e:  # surfaced to the owner in the invite response; never to self-service requesters
+        return {"sent": False, "detail": str(e)[:200]}
+
+
+@app.post("/api/auth/request-code")
+async def request_code(body: EmailIn, request: Request):
+    """Self-service: email a fresh code, but only if that email is allowed. Always generic-200 (no enumeration)."""
+    email = _norm_email(body.email, strict=False)
+    if EMAIL_RE.match(email):
+        user = await db.get_access_user(email)
+        if user and not user.get("revoked"):
+            code = await _issue_code(email)
+            await _send_code(email, code, await db.get_settings(), request)
+    return {"ok": True, "message": "If this email is allowed to use AppSupervisor, a fresh code is on its way."}
+
+
+@app.post("/api/auth/verify")
+async def verify_code(body: VerifyIn):
+    email = _norm_email(body.email, strict=False)
+    code = "".join(ch for ch in (body.code or "") if ch.isdigit())
+    user = await db.get_access_user(email) if EMAIL_RE.match(email) else None
+    expires = _parse_dt(user.get("code_expires_at")) if user else None
+    if (not user or user.get("revoked") or not user.get("code_hash") or not expires
+            or expires <= datetime.now(timezone.utc) or len(code) != 6):
+        raise HTTPException(401, "Invalid or expired code")
+    attempts = int(user.get("attempts") or 0)
+    if attempts >= CODE_MAX_ATTEMPTS:
+        raise HTTPException(401, "Invalid or expired code")
+    if not _safe_eq(_code_hash(email, code), str(user["code_hash"])):
+        patch = {"attempts": attempts + 1}
+        if attempts + 1 >= CODE_MAX_ATTEMPTS:
+            patch.update(code_hash=None, code_expires_at=None)
+        await db.update("access_users", {"email": email}, patch)
+        raise HTTPException(401, "Invalid or expired code")
+    await db.update("access_users", {"email": email},
+                    {"code_hash": None, "code_expires_at": None, "attempts": 0,
+                     "last_login_at": datetime.now(timezone.utc).isoformat()})
+    return {"token": _make_session(email), "email": email, "role": "user"}
+
+
+@app.post("/api/access/invites", dependencies=[Depends(auth_owner)])
+async def create_invite(body: EmailIn, request: Request):
+    """Owner invites/allows an email. Returns the code only when no email could be sent (owner forwards it manually)."""
+    email = _norm_email(body.email)
+    code = await _issue_code(email)
+    sent = await _send_code(email, code, await db.get_settings(), request)
+    out = {"email": email, "email_sent": bool(sent.get("sent")), "expires_minutes": CODE_TTL_MINUTES,
+           "code": None if sent.get("sent") else code}
+    if not sent.get("sent"):
+        out["detail"] = sent.get("detail") or "No email provider configured; give the code to this person yourself."
+    return out
+
+
+@app.get("/api/access/invites", dependencies=[Depends(auth_owner)])
+async def list_invites():
+    rows = await db.list_access_users()
+    return [{"email": r.get("email"), "revoked": bool(r.get("revoked")),
+             "created_at": r.get("created_at"), "last_login_at": r.get("last_login_at")} for r in rows]
+
+
+@app.delete("/api/access/invites/{email}", dependencies=[Depends(auth_owner)])
+async def delete_invite(email: str):
+    await db.revoke_access_user(_norm_email(email))
+    return {"ok": True}
 
 
 # ---------- projects ----------
@@ -78,7 +251,7 @@ async def add_project(p: ProjectIn):
     return row
 
 
-@app.delete("/api/projects/{pid}", dependencies=[Depends(auth)])
+@app.delete("/api/projects/{pid}", dependencies=[Depends(auth_owner)])
 async def del_project(pid: str):
     await db.delete("projects", {"id": pid})
     return {"ok": True}
@@ -150,7 +323,7 @@ async def uptime():
     return await ut.monitors(s.get("uptime_api_key", ""))
 
 
-@app.post("/api/uptime/register-webhook", dependencies=[Depends(auth)])
+@app.post("/api/uptime/register-webhook", dependencies=[Depends(auth_owner)])
 async def register_uptime_webhook(request: Request):
     s = await db.get_settings()
     host = request.headers.get("x-forwarded-host") or request.headers.get("host")
@@ -179,7 +352,7 @@ async def uptime_alert(request: Request, secret: str = ""):
 
 
 # ---------- settings / vault ----------
-@app.get("/api/settings", dependencies=[Depends(auth)])
+@app.get("/api/settings", dependencies=[Depends(auth_owner)])
 async def get_settings():
     s = await db.get_settings()
     out = {}
@@ -191,7 +364,7 @@ async def get_settings():
     return out
 
 
-@app.put("/api/settings", dependencies=[Depends(auth)])
+@app.put("/api/settings", dependencies=[Depends(auth_owner)])
 async def put_settings(body: dict[str, str | None]):
     """Empty string/missing = unchanged; null = delete."""
     for k, v in body.items():
@@ -203,12 +376,12 @@ async def put_settings(body: dict[str, str | None]):
     return {"ok": True}
 
 
-@app.post("/api/settings/test/{service}", dependencies=[Depends(auth)])
+@app.post("/api/settings/test/{service}", dependencies=[Depends(auth_owner)])
 async def test_service(service: str):
     return await connections.test_service(service, await db.get_settings())
 
 
-@app.post("/api/telegram/setup", dependencies=[Depends(auth)])
+@app.post("/api/telegram/setup", dependencies=[Depends(auth_owner)])
 async def telegram_setup(request: Request):
     s = await db.get_settings()
     tok = s.get("telegram_bot_token")

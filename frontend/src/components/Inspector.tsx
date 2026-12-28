@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api } from '../api'
+import { api, isOwnerSession } from '../api'
 import type { Audit, Deployment, Monitor, Project } from '../types'
 
 export default function Inspector({ project, onAudited }: { project?: Project; onAudited: () => void }) {
@@ -9,6 +9,7 @@ export default function Inspector({ project, onAudited }: { project?: Project; o
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState('')
   const [note, setNote] = useState('')
+  const owner = isOwnerSession()
 
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setErr(''); setNote('')
@@ -48,14 +49,16 @@ export default function Inspector({ project, onAudited }: { project?: Project; o
         </button>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <button className="btn-ghost" disabled={!!busy} onClick={() => run('tg', async () => { await api.tgSetup(); setNote('Telegram webhook registered.') })}>
-          Set up Telegram webhook
-        </button>
-        <button className="btn-ghost" disabled={!!busy} onClick={() => run('uphook', async () => { await api.uptimeWebhook(); setNote('UptimeRobot alert webhook registered.') })}>
-          Register Uptime webhook
-        </button>
-      </div>
+      {owner && (
+        <div className="flex flex-wrap gap-2">
+          <button className="btn-ghost" disabled={!!busy} onClick={() => run('tg', async () => { await api.tgSetup(); setNote('Telegram webhook registered.') })}>
+            Set up Telegram webhook
+          </button>
+          <button className="btn-ghost" disabled={!!busy} onClick={() => run('uphook', async () => { await api.uptimeWebhook(); setNote('UptimeRobot alert webhook registered.') })}>
+            Register Uptime webhook
+          </button>
+        </div>
+      )}
 
       {err && <div role="alert" className="rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-xs text-red-200">{err}</div>}
       {note && <div className="rounded-md border border-emerald-800 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">{note}</div>}

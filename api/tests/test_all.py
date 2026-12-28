@@ -33,7 +33,7 @@ class FakeSupabase:
     """Tiny PostgREST emulator (eq., in.(), order, limit, upsert, patch, delete)."""
 
     def __init__(self):
-        self.t = {"projects": [], "chat_history": [], "tool_logs": [], "settings": []}
+        self.t = {"projects": [], "chat_history": [], "tool_logs": [], "settings": [], "access_users": []}
         self.seq = 0
         self.down = False
 
@@ -308,7 +308,8 @@ PROTECTED = [("GET", "/api/state"), ("GET", "/api/history"), ("POST", "/api/chat
              ("POST", "/api/audit"), ("POST", "/api/cancel-fix"), ("GET", "/api/deployments"), ("GET", "/api/uptime"), ("GET", "/api/settings"),
              ("PUT", "/api/settings"), ("POST", "/api/settings/test/github"), ("POST", "/api/telegram/setup"),
              ("POST", "/api/projects"), ("PUT", "/api/active/x"), ("DELETE", "/api/projects/x"),
-             ("POST", "/api/uptime/register-webhook")]
+             ("POST", "/api/uptime/register-webhook"), ("GET", "/api/access/invites"),
+             ("POST", "/api/access/invites"), ("DELETE", "/api/access/invites/x@y.z")]
 
 
 @pytest.mark.parametrize("method,path", PROTECTED)
@@ -319,14 +320,72 @@ def test_protected_routes_reject_bad_auth(w, method, path, hdr):
 
 
 def test_all_api_routes_are_covered_by_auth_test(w):
-    open_routes = {"/api/health", "/api/uptime-alert", "/api/telegram", "/api/openapi.json", "/openapi.json"}
-    paths = {r.path.replace("{pid}", "x").replace("{service}", "github") for r in w.index.app.routes if hasattr(r, "methods")}
+    open_routes = {"/api/health", "/api/uptime-alert", "/api/telegram", "/api/openapi.json", "/openapi.json",
+                   "/api/auth/request-code", "/api/auth/verify"}
+    paths = {r.path.replace("{pid}", "x").replace("{service}", "github").replace("{email}", "x@y.z") for r in w.index.app.routes if hasattr(r, "methods")}
     covered = {p for _, p in PROTECTED}
     assert paths - covered - open_routes == set()
 
 
 def test_valid_token_passes(w):
     assert w.client.get("/api/state", headers=w.auth).status_code == 200
+
+
+def test_email_code_login_and_owner_only_routes(w):
+    sent = []
+
+    def resend_handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "em_1"})
+
+    w.mock.post("https://api.resend.com/emails").mock(side_effect=resend_handler)
+    w.sb.put(resend_api_key="re_test")
+    r = w.client.post("/api/access/invites", headers=w.auth, json={"email": "Friend@Example.com "})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["email"] == "friend@example.com" and body["email_sent"] is True and body["code"] is None
+    assert sent and sent[0]["to"] == ["friend@example.com"] and "access code" in sent[0]["subject"]
+    code = re.search(r"\b(\d{6})\b", sent[0]["text"]).group(1)
+    row = w.sb.t["access_users"][0]
+    assert row["code_hash"] and len(row["code_hash"]) == 64 and code not in row["code_hash"]  # hash only, never plaintext
+    bad = "000000" if code != "000000" else "111111"
+    assert w.client.post("/api/auth/verify", json={"email": "friend@example.com", "code": bad}).status_code == 401
+    r = w.client.post("/api/auth/verify", json={"email": "friend@example.com", "code": code})
+    assert r.status_code == 200, r.text
+    uh = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert r.json()["role"] == "user" and r.json()["email"] == "friend@example.com"
+    assert w.client.get("/api/state", headers=uh).status_code == 200                     # normal app access works
+    assert w.client.post("/api/auth/verify", json={"email": "friend@example.com", "code": code}).status_code == 401  # single-use
+    assert w.client.get("/api/settings", headers=uh).status_code == 403                   # ...but no Vault/secrets
+    assert w.client.put("/api/settings", headers=uh, json={"ai_api_key": "hack"}).status_code == 403
+    assert w.client.get("/api/access/invites", headers=uh).status_code == 403
+    assert w.client.post("/api/telegram/setup", headers=uh).status_code == 403
+    assert w.client.get("/api/state", headers={"Authorization": f"Bearer {r.json()['token']}x"}).status_code == 401
+    lst = w.client.get("/api/access/invites", headers=w.auth).json()
+    assert lst[0]["email"] == "friend@example.com" and lst[0]["last_login_at"] and "code_hash" not in lst[0]
+    assert w.client.delete("/api/access/invites/friend@example.com", headers=w.auth).status_code == 200
+    assert w.sb.t["access_users"][0]["revoked"] is True
+    assert w.client.post("/api/auth/request-code", json={"email": "friend@example.com"}).status_code == 200  # revoked: generic ok, no new code
+
+
+def test_invite_without_email_provider_returns_code_to_owner_only(w):
+    assert all(s["key"] != "resend_api_key" for s in w.sb.t["settings"])  # fixture has no Resend key
+    r = w.client.post("/api/access/invites", headers=w.auth, json={"email": "person@example.com"})
+    assert r.status_code == 200 and r.json()["email_sent"] is False  # owner gets the code to forward manually
+    code = r.json()["code"]
+    assert re.fullmatch(r"\d{6}", code)
+    assert w.client.post("/api/auth/verify", json={"email": "person@example.com", "code": code}).status_code == 200
+    n = len(w.sb.t["access_users"])
+    r = w.client.post("/api/auth/request-code", json={"email": "unknown@example.com"})
+    assert r.status_code == 200 and r.json()["ok"] is True and len(w.sb.t["access_users"]) == n  # no enumeration, nothing created
+
+
+def test_retired_model_names_fall_back_to_defaults():
+    import agent
+    assert agent._resolve_model("llama-3.3-70b-versatile", agent.PLANNER_DEFAULT) == agent.PLANNER_DEFAULT
+    assert agent._resolve_model("qwen/qwen3-32b", agent.CODER_DEFAULT) == agent.CODER_DEFAULT
+    assert agent._resolve_model("openai/gpt-oss-20b", agent.PLANNER_DEFAULT) == "openai/gpt-oss-20b"
+    assert agent._resolve_model(None, agent.PLANNER_DEFAULT) == agent.PLANNER_DEFAULT
 
 
 def test_no_token_configured_locks_everything(w, monkeypatch):

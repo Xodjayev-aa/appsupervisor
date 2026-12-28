@@ -66,3 +66,18 @@ export interface SettingField {
   value: string | null
   hint: string | null
 }
+
+export interface AccessUser {
+  email: string
+  revoked: boolean
+  created_at?: string | null
+  last_login_at?: string | null
+}
+
+export interface InviteResult {
+  email: string
+  email_sent: boolean
+  code: string | null
+  expires_minutes: number
+  detail?: string
+}
