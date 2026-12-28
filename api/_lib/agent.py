@@ -1,0 +1,263 @@
+"""AI DevOps agent: OpenAI-compatible tool-calling loop (Groq by default, any provider via BYOK)."""
+import json
+import re
+import difflib
+import httpx
+import db
+import github_tools as gt
+import vercel_tools as vt
+import uptime_tools as ut
+import supervisor_audit as audit
+from connections import DEFAULT_BASE
+
+PLANNER_DEFAULT = "llama-3.3-70b-versatile"
+CODER_DEFAULT = "qwen/qwen3-32b"   # Groq retired qwen-2.5-coder-32b; override in the Vault if you like
+MAX_STEPS = 8
+
+SYSTEM = """You are AppSupervisor, a concise DevOps + coding agent. You act through tools; never claim an action \
+happened unless a tool confirmed it. Active app: {active}. Rules:
+- 'Create a repo' -> create_repo. 'Fix/add X in repo' -> list_files, read_file as needed, then write_code per file.
+- 'Why did my Vercel build fail' -> vercel_failure_logs, explain the root cause, then propose_fix for each file to change \
+(the user applies it with one click; do NOT commit without being asked).
+- Prefer committing to a branch named like 'appsupervisor/<slug>' unless the user says 'main'.
+- Keep final answers short: what changed, where, next step. Never print secrets."""
+
+
+def _tool(name, desc, props=None, required=None):
+    return {"type": "function", "function": {"name": name, "description": desc, "parameters": {
+        "type": "object", "properties": props or {}, "required": required or []}}}
+
+
+S = {"type": "string"}
+TOOLS = [
+    _tool("list_apps", "List tracked apps with health score."),
+    _tool("switch_app", "Switch the active app/repo.", {"name": S}, ["name"]),
+    _tool("register_app", "Track an existing GitHub repo.", {"name": S, "github_repo": S, "live_url": S,
+          "vercel_project": S, "uptime_monitor_id": S}, ["name", "github_repo"]),
+    _tool("create_repo", "Create a GitHub repo with Tailwind + Python starter, register it and make it active.",
+          {"name": S, "private": {"type": "boolean"}, "description": S}, ["name"]),
+    _tool("list_files", "List file paths in the active repo."),
+    _tool("read_file", "Read a file from the active repo.", {"path": S, "ref": S}, ["path"]),
+    _tool("write_code", "Generate code with the coding model for one file and COMMIT it. "
+          "instruction must fully describe the change.",
+          {"path": S, "instruction": S, "branch": S, "commit_message": S}, ["path", "instruction"]),
+    _tool("run_audit", "Run the Health & Security audit on the active app."),
+    _tool("vercel_status", "Recent Vercel deployments for the active app."),
+    _tool("vercel_failure_logs", "Logs of the latest failed Vercel deployment of the active app."),
+    _tool("propose_fix", "Generate a code fix for one file WITHOUT committing; user applies with 1 click.",
+          {"path": S, "instruction": S, "summary": S}, ["path", "instruction"]),
+    _tool("vercel_redeploy", "Redeploy the latest production deployment of the active app."),
+    _tool("uptime_status", "Live UptimeRobot monitor status."),
+]
+
+
+def _strip(text: str) -> str:
+    text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
+    m = re.match(r"^```[\w+-]*\n(.*?)\n?```$", text, re.S)
+    return m.group(1) if m else text
+
+
+def _parse_args(raw) -> dict:
+    """Providers send arguments as a JSON string, '', null, an already-parsed dict, or malformed text."""
+    if raw is None or raw == "":
+        return {}
+    if isinstance(raw, dict):
+        return raw
+    val = json.loads(raw)  # malformed -> JSONDecodeError, reported back to the model as a tool error
+    if val is None:
+        return {}
+    if not isinstance(val, dict):
+        raise ValueError("tool arguments must be a JSON object")
+    return val
+
+
+async def llm(s: dict, model: str, messages: list, tools: list | None = None, temperature: float = 0.2) -> dict:
+    key = s.get("ai_api_key")
+    if not key:
+        raise RuntimeError("AI API key not set. Open Integrations & Keys Vault.")
+    base = (s.get("ai_base_url") or DEFAULT_BASE).rstrip("/")
+    body: dict = {"model": model, "messages": messages, "temperature": temperature}
+    if tools:
+        body.update(tools=tools, tool_choice="auto")
+    async with httpx.AsyncClient(timeout=55) as c:
+        r = await c.post(base + "/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"})
+    if r.status_code >= 400:
+        raise RuntimeError(f"AI provider {r.status_code}: {r.text[:300]}")
+    return r.json()["choices"][0]["message"]
+
+
+class Ctx:
+    def __init__(self, s: dict, project: dict | None):
+        self.s, self.project = s, project
+        self.diffs: list[dict] = []
+        self.pending: dict | None = None
+
+    @property
+    def repo(self) -> str:
+        r = (self.project or {}).get("github_repo")
+        if not r:
+            raise RuntimeError("No active repo. Use /repo <name> or create one.")
+        return r
+
+    @property
+    def gh(self) -> str:
+        return self.s.get("github_token", "")
+
+    @property
+    def vtok(self) -> str:
+        return self.s.get("vercel_token", "")
+
+    @property
+    def vproj(self) -> str:
+        p = self.project or {}
+        name = p.get("vercel_project") or (p.get("github_repo") or "").split("/")[-1]
+        if not name:
+            raise RuntimeError("No Vercel project for the active app")
+        return name
+
+
+async def _generate(ctx: Ctx, path: str, instruction: str, ref: str | None = None) -> tuple[str, str]:
+    old = ""
+    try:
+        old = (await gt.get_file(ctx.gh, ctx.repo, path, ref))["content"]
+    except RuntimeError as e:
+        if "404" not in str(e):
+            raise
+    model = ctx.s.get("coder_model") or CODER_DEFAULT
+    prompt = (f"File: {path}\nCurrent content (empty = new file):\n<<<\n{old}\n>>>\n\nTask: {instruction}\n\n"
+              "Return ONLY the complete new file content. No explanations, no markdown fences.")
+    msg = await llm(ctx.s, model, [
+        {"role": "system", "content": "You are an expert engineer (HTML, Tailwind CSS, Python, C++, TypeScript). "
+                                      "Write clean, minimal, production-quality code."},
+        {"role": "user", "content": prompt}], temperature=0.1)
+    return old, _strip(msg.get("content", ""))
+
+
+def _diff(path: str, old: str, new: str) -> str:
+    return "\n".join(difflib.unified_diff(old.splitlines(), new.splitlines(), f"a/{path}", f"b/{path}", lineterm="", n=2))
+
+
+async def run_tool(ctx: Ctx, name: str, a: dict) -> str:
+    s = ctx.s
+    if name == "list_apps":
+        return json.dumps([{k: p.get(k) for k in ("name", "github_repo", "live_url", "last_score", "last_status")}
+                           for p in await db.list_projects()])
+    if name == "switch_app":
+        p = await db.find_project(a["name"])
+        if not p:
+            return "No tracked app matches that name."
+        await db.set_setting("active_project_id", p["id"])
+        ctx.project = p
+        return f"Active app is now {p['name']}"
+    if name == "register_app":
+        p = await db.insert("projects", {k: a.get(k) for k in ("name", "github_repo", "live_url", "vercel_project", "uptime_monitor_id")})
+        await db.set_setting("active_project_id", p["id"])
+        ctx.project = p
+        return f"Registered {p['name']} and made it active"
+    if name == "create_repo":
+        r = await gt.create_repo(ctx.gh, a["name"], a.get("private", True), a.get("description", ""))
+        p = await db.insert("projects", {"name": a["name"], "github_repo": r["full_name"], "vercel_project": a["name"]})
+        await db.set_setting("active_project_id", p["id"])
+        ctx.project = p
+        return json.dumps(r)
+    if name == "list_files":
+        return "\n".join((await gt.get_tree(ctx.gh, ctx.repo))[:300])
+    if name == "read_file":
+        return (await gt.get_file(ctx.gh, ctx.repo, a["path"], a.get("ref")))["content"][:8000]
+    if name == "write_code":
+        branch = a.get("branch") or None
+        if branch in ("main", "master"):
+            branch = None
+        old, new = await _generate(ctx, a["path"], a["instruction"], branch)
+        if not new:
+            return "Model returned empty content; nothing committed."
+        msg = a.get("commit_message") or f"feat: update {a['path']} (AppSupervisor)"
+        await gt.commit_files(ctx.gh, ctx.repo, [{"path": a["path"], "content": new}], msg, branch)
+        d = _diff(a["path"], old, new)
+        ctx.diffs.append({"path": a["path"], "diff": d, "branch": branch or "default"})
+        return f"Committed {a['path']} to {branch or 'default branch'}. Diff lines: {len(d.splitlines())}"
+    if name == "run_audit":
+        res = await audit.run_audit(ctx.gh, (ctx.project or {}).get("github_repo"), (ctx.project or {}).get("live_url"))
+        if ctx.project:
+            await db.update("projects", {"id": ctx.project["id"]},
+                            {"last_score": res["score"], "last_status": res["status"], "last_audit": res})
+        return audit.format_audit((ctx.project or {}).get("name", "app"), res)
+    if name == "vercel_status":
+        return json.dumps(await vt.list_deployments(ctx.vtok, ctx.vproj, s.get("vercel_team_id"), 5))
+    if name == "vercel_failure_logs":
+        d = await vt.latest_deployment(ctx.vtok, ctx.vproj, s.get("vercel_team_id"), failed_only=True)
+        if not d:
+            return "No failed deployments found."
+        logs = await vt.build_logs(ctx.vtok, d["id"], s.get("vercel_team_id"))
+        return f"Deployment {d['id']} ({d.get('commit')}) failed. Last log lines:\n{logs[-5000:]}"
+    if name == "propose_fix":
+        old, new = await _generate(ctx, a["path"], a["instruction"])
+        d = _diff(a["path"], old, new)
+        pend = ctx.pending or {"repo": ctx.repo, "files": [], "diffs": [],
+                               "message": a.get("summary") or "fix: resolve Vercel build failure (AppSupervisor)"}
+        pend["files"].append({"path": a["path"], "content": new})
+        pend["diffs"].append({"path": a["path"], "diff": d})
+        ctx.pending = pend
+        await db.set_setting("pending_fix", json.dumps(pend))
+        return f"Fix proposed for {a['path']} (not committed). Diff:\n{d[:3000]}"
+    if name == "vercel_redeploy":
+        d = await vt.latest_deployment(ctx.vtok, ctx.vproj, s.get("vercel_team_id"))
+        if not d:
+            return "No deployment to redeploy."
+        return json.dumps(await vt.redeploy(ctx.vtok, d["id"], ctx.vproj, s.get("vercel_team_id")))
+    if name == "uptime_status":
+        return json.dumps(await ut.monitors(s.get("uptime_api_key", "")))
+    return f"Unknown tool {name}"
+
+
+async def apply_pending_fix(s: dict) -> dict:
+    raw = s.get("pending_fix")
+    if not raw:
+        return {"ok": False, "message": "No pending fix."}
+    p = json.loads(raw)
+    await gt.commit_files(s.get("github_token", ""), p["repo"], p["files"], p["message"], None)
+    await db.set_setting("pending_fix", None)
+    return {"ok": True, "message": f"Committed {len(p['files'])} file(s) to {p['repo']}. Vercel will redeploy automatically.",
+            "diffs": p.get("diffs", [])}
+
+
+async def run_agent(message: str, source: str = "web") -> dict:
+    s = await db.get_settings()
+    project = await db.active_project(s)
+    ctx = Ctx(s, project)
+    hist = (await db.select("chat_history", role="in.(user,assistant)", order="id.desc", limit="8"))[::-1]
+    msgs: list = [{"role": "system", "content": SYSTEM.format(
+        active=f"{project['name']} ({project.get('github_repo')})" if project else "none")}]
+    msgs += [{"role": h["role"], "content": h["content"][:1500]} for h in hist]
+    msgs.append({"role": "user", "content": message})
+    await db.log_chat("user", message, source, project and project["id"])
+
+    reply = ""
+    try:
+        for _ in range(MAX_STEPS):
+            m = await llm(s, s.get("planner_model") or PLANNER_DEFAULT, msgs, TOOLS)
+            calls = [c for c in (m.get("tool_calls") or []) if isinstance(c, dict) and c.get("function")]
+            if not calls:
+                reply = _strip(m.get("content") or "Done.")
+                break
+            for i, c in enumerate(calls):
+                c.setdefault("id", f"call_{len(msgs)}_{i}")
+                c.setdefault("type", "function")
+            msgs.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": calls})
+            for c in calls:
+                fn = c["function"].get("name") or ""
+                try:
+                    args = _parse_args(c["function"].get("arguments"))
+                    out, ok = await run_tool(ctx, fn, args), True
+                except Exception as e:
+                    args, out, ok = {}, f"ERROR: {type(e).__name__}: {e}", False
+                await db.log_tool(fn, args, out, ok, ctx.project and ctx.project["id"])
+                msgs.append({"role": "tool", "tool_call_id": c["id"], "content": out[:6000]})
+        else:
+            reply = "I hit the step limit. Ask me to continue."
+    except Exception as e:
+        reply = f"Error: {e}"
+
+    meta = {"diffs": ctx.diffs, "pending_fix": bool(ctx.pending)}
+    await db.log_chat("assistant", reply, source, ctx.project and ctx.project["id"], meta)
+    return {"reply": reply, **meta, "pending_diffs": (ctx.pending or {}).get("diffs", [])}
