@@ -487,9 +487,17 @@ def test_vault_secrets_encrypted_at_rest_and_legacy_plaintext_still_works(w):
     assert w.client.post("/api/settings/test/github", headers=w.auth).json()["ok"] is True
     out = w.client.get("/api/settings", headers=w.auth).json()
     assert out["github_token"]["set"] and out["github_token"]["value"] is None and out["github_token"]["hint"].endswith("9999")
-    assert out["_presets"] and {p["id"] for p in out["_presets"]} == {"groq-atlas", "groq-forge", "groq-bolt", "gemini", "openrouter"}
+    assert out["_presets"] and {p["id"] for p in out["_presets"]} == {"groq-trained-dev", "groq-trained-coder", "groq-trained-fast", "gemini", "openrouter"}
     groq_presets = [p for p in out["_presets"] if p["base_url"] == "https://api.groq.com/openai/v1"]
     assert len(groq_presets) == 3 and all(p["planner_model"] and p["coder_model"] for p in groq_presets)
+    # Honest names: "Trained Dev/Coder/Fast" + each model's REAL provider ID, no fake branding.
+    groq_names = {p["name"] for p in groq_presets}
+    assert groq_names == {
+        "Trained Dev · openai/gpt-oss-120b · Groq",
+        "Trained Coder · qwen/qwen3.8-27b · Groq",
+        "Trained Fast · openai/gpt-oss-20b · Groq",
+    }
+    assert not any(w in " ".join(groq_names) for w in ("Atlas", "Forge", "Bolt"))
     # Legacy plaintext rows (pre-encryption vaults) keep working and lazily re-encrypt.
     w.sb.put(github_token="ghp_legacyplain")
     assert w.client.post("/api/settings/test/github", headers=w.auth).json()["ok"] is True
