@@ -66,11 +66,12 @@ then in the **Health** panel click **“Set up Telegram webhook”**. That calls
 (an HMAC of `APP_ACCESS_TOKEN` that the webhook checks on every update), plus
 `allowed_updates=["message","callback_query"]` and `drop_pending_updates=true`.
 
-Manual equivalent — once your Vercel domain is live, replace `<BOT_TOKEN>` and
-`<YOUR_DOMAIN>` (e.g. `appsupervisor.vercel.app`) in this exact URL format:
+Manual equivalent — once your Vercel domain is live, replace `<BOT_TOKEN>` in this
+exact URL (filled in here for the deployed project, whose production domain is
+`appsupervisor.vercel.app`):
 
 ```
-https://api.telegram.org/bot<BOT_TOKEN>/setWebhook?url=https://<YOUR_DOMAIN>/api/telegram
+https://api.telegram.org/bot<BOT_TOKEN>/setWebhook?url=https://appsupervisor.vercel.app/api/telegram
 ```
 
 ⚠️ If you call it manually like that (no `secret_token`), the app will reject updates with 401 —
@@ -81,7 +82,7 @@ yourself. Then message your bot `/start` to verify all integrations show OK.
 Only your Telegram user ID is honoured; everyone else is silently ignored.
 
 UptimeRobot alerts work the same way: **Health → “Register Uptime webhook”** registers
-`https://<YOUR_DOMAIN>/api/uptime-alert?secret=<derived-token>` as an alert contact.
+`https://appsupervisor.vercel.app/api/uptime-alert?secret=<derived-token>` as an alert contact.
 
 ## Local development / tests
 
@@ -94,8 +95,8 @@ pytest api/tests -q
 cd frontend && npm install && npm run build
 
 # Backend locally (frontend/vite.config.ts proxies /api -> 127.0.0.1:8000)
-uvicorn api.index:app --app-dir . --port 8000   # or run from api/; set the 3 env vars first
-SUPABASE_URL=... SUPABASE_SERVICE_KEY=... APP_ACCESS_TOKEN=... python -m uvicorn index:app --port 8000  # cwd = api/
+# cwd = api/ (index.py puts _lib/ on sys.path, exactly like Vercel); set the 3 env vars first:
+cd api && SUPABASE_URL=... SUPABASE_SERVICE_KEY=... APP_ACCESS_TOKEN=... python -m uvicorn index:app --port 8000
 ```
 
 ## Reconstructed files
