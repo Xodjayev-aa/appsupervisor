@@ -81,3 +81,26 @@ export interface InviteResult {
   expires_minutes: number
   detail?: string
 }
+
+export interface ProviderPreset {
+  id: string
+  name: string
+  base_url: string
+  planner_model: string
+  coder_model: string
+  note?: string
+}
+
+export interface ArenaSide {
+  label: string
+  model: string
+  reply: string
+  ms: number
+  error: string | null
+}
+
+export interface ArenaResult {
+  prompt: string
+  a: ArenaSide
+  b: ArenaSide
+}

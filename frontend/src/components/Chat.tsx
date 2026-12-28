@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { api } from '../api'
-import type { ChatMsg } from '../types'
+import { api, isOwnerSession } from '../api'
+import type { ArenaResult, ChatMsg } from '../types'
 import DiffViewer from './DiffViewer'
 
 interface OptimisticMsg { id: string; content: string }
@@ -17,6 +17,9 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
   const [fixing, setFixing] = useState(false)
   const [err, setErr] = useState('')
   const [optimistic, setOptimistic] = useState<OptimisticMsg | null>(null)
+  const [arenaMode, setArenaMode] = useState(false)
+  const [arena, setArena] = useState<ArenaResult | null>(null)
+  const [winner, setWinner] = useState<'a' | 'b' | null>(null)
   const end = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -24,13 +27,22 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
   const serverHasOptimistic = !!optimistic && messages.some((m) => m.role === 'user' && m.content === optimistic.content)
   useEffect(() => { if (serverHasOptimistic) setOptimistic(null) }, [serverHasOptimistic])
 
-  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages.length, busy, optimistic])
+  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages.length, busy, optimistic, arena])
 
   const send = async () => {
     const m = text.trim()
     if (!m || busy) return
     setText(''); setErr(''); setBusy(true)
     setOptimistic({ id: `local-${Date.now()}`, content: m })
+    if (arenaMode) {
+      try {
+        setArena(await api.arena(m)); setWinner(null)
+      } catch (e: any) {
+        setErr(e.message); setText(m); setOptimistic(null)
+      }
+      setBusy(false)
+      return
+    }
     try {
       await api.chat(m)
     } catch (e: any) {
@@ -42,6 +54,13 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
     setFixing(true); setErr('')
     try { await api.commitFix() } catch (e: any) { setErr(e.message) }
     setFixing(false); refresh()
+  }
+  const pickWinner = async (side: 'a' | 'b') => {
+    setWinner(side)
+    const model = arena?.[side]?.model
+    if (model && isOwnerSession()) {
+      try { await api.saveSettings({ coder_model: model }) } catch { /* non-owner: highlight only */ }
+    }
   }
   const pickExample = (prompt: string) => { setText(prompt); inputRef.current?.focus() }
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
@@ -58,7 +77,7 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
               <p className="text-sm font-medium text-zinc-300">What should the agent do?</p>
               <p className="mt-1 text-xs leading-relaxed text-zinc-500">
                 Ask in plain words — it can inspect repos, run audits, propose fixes, and create new apps.
-                Or tap an example:
+                Or tap an example. Turn on <span className="text-zinc-300">Arena</span> to compare two AI models side by side.
               </p>
               <div className="mt-4 flex flex-col gap-2">
                 {EXAMPLES.map((ex) => (
@@ -86,6 +105,33 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
               </div>
             </div>
           ))}
+          {arena && (
+            <section aria-label="Arena compare results" className="animate-msg space-y-2">
+              <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Arena compare — {arena.prompt.length > 60 ? arena.prompt.slice(0, 60) + '…' : arena.prompt}</p>
+              <div className="grid gap-3 md:grid-cols-2">
+                {(['a', 'b'] as const).map((side) => {
+                  const r = arena[side]
+                  const isWin = winner === side
+                  return (
+                    <div key={side} className={`rounded-2xl border p-3 text-sm shadow-sm ${
+                      isWin ? 'border-emerald-600 bg-emerald-950/30 ring-1 ring-emerald-600' : 'border-zinc-800 bg-zinc-900 text-zinc-100'}`}>
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate font-mono text-xs text-zinc-400">{r.label} · {r.model}</span>
+                        <span className="shrink-0 text-[11px] text-zinc-500">{r.ms}ms</span>
+                      </div>
+                      {r.error
+                        ? <p className="text-xs leading-relaxed text-red-300">{r.error}</p>
+                        : <div className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words">{r.reply || '(empty response)'}</div>}
+                      <button type="button" disabled={!!r.error || isWin} onClick={() => pickWinner(side)}
+                        className="mt-2.5 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 transition hover:border-emerald-600 hover:text-emerald-300 disabled:cursor-default disabled:opacity-60">
+                        {isWin ? '🏆 Winner (saved as coder model)' : 'Pick winner'}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            </section>
+          )}
           {pendingFix && lastAssistant && (
             <div className="animate-msg rounded-xl border border-amber-800 bg-amber-950/30 p-3 text-sm">
               A proposed fix is waiting.
@@ -100,7 +146,7 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.15s' }} />
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.3s' }} />
               </span>
-              <span>Agent working…</span>
+              <span>{arenaMode ? 'Running both models…' : 'Agent working…'}</span>
             </div>
           )}
           <div ref={end} />
@@ -109,9 +155,14 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
       <div className="border-t border-zinc-800 bg-zinc-950/70 backdrop-blur">
         <div className="mx-auto flex w-full max-w-3xl items-end gap-2 p-3">
           <label htmlFor="chat-input" className="sr-only">Message the agent</label>
-          <textarea id="chat-input" ref={inputRef} className="input resize-none" rows={2} placeholder="Tell the agent what to do…  (Enter to send, Shift+Enter for a new line)" value={text}
+          <textarea id="chat-input" ref={inputRef} className="input min-w-0 resize-none" rows={2} placeholder="Tell the agent what to do…  (Enter to send, Shift+Enter for a new line)" value={text}
             onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
-          <button className="btn-primary shrink-0" disabled={busy || !text.trim()} onClick={send} aria-label="Send message">Send</button>
+          <label className={`flex shrink-0 cursor-pointer items-center gap-1.5 self-center rounded-lg border px-2 py-1.5 text-xs transition ${arenaMode ? 'border-emerald-600 text-emerald-300' : 'border-zinc-800 text-zinc-400 hover:text-zinc-200'}`}
+            title="Arena Compare: run this prompt on two models side by side">
+            <input type="checkbox" className="accent-emerald-500" checked={arenaMode} onChange={(e) => setArenaMode(e.target.checked)} aria-label="Arena compare mode" />
+            Arena
+          </label>
+          <button className="btn-primary shrink-0" disabled={busy || !text.trim()} onClick={send} aria-label="Send message">{arenaMode ? 'Compare' : 'Send'}</button>
         </div>
       </div>
     </div>

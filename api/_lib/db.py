@@ -3,11 +3,13 @@ import os
 from datetime import datetime, timezone
 from typing import Any
 import httpx
+import crypto
 
 SECRET_KEYS = {"ai_api_key", "github_token", "vercel_token", "uptime_api_key", "telegram_bot_token", "resend_api_key"}
 PLAIN_KEYS = {
     "ai_base_url", "planner_model", "coder_model", "telegram_user_id",
     "vercel_team_id", "active_project_id", "pending_fix", "mail_from",
+    "resend_from_email", "owner_email",
 }
 ALL_KEYS = SECRET_KEYS | PLAIN_KEYS
 
@@ -52,8 +54,33 @@ async def delete(table: str, match: dict) -> None:
 
 # ---- settings ----
 async def get_settings() -> dict[str, str]:
+    """Settings with Vault secrets transparently decrypted (legacy plaintext passes through).
+
+    A secret that fails its integrity check (APP_ACCESS_TOKEN rotated/lost) is treated
+    as unset rather than returned as ciphertext garbage.
+    """
     rows = await select("settings")
-    return {r["key"]: r["value"] for r in rows if r.get("value") is not None}
+    out: dict[str, str] = {}
+    for r in rows:
+        if r.get("value") is None:
+            continue
+        key, value = r["key"], r["value"]
+        if key in SECRET_KEYS and crypto.is_encrypted(value):
+            try:
+                value = crypto.decrypt_value(value)
+            except Exception as e:
+                print(f"vault decrypt failed for {key}: {type(e).__name__}")
+                continue
+        out[key] = value
+    # Lazy migration: re-encrypt any legacy plaintext secrets so existing Vault
+    # values become encrypted-at-rest without the owner re-typing them.
+    for k in sorted(SECRET_KEYS.intersection(out)):
+        if not crypto.is_encrypted(out[k]):
+            try:
+                await set_setting(k, out[k])
+            except Exception:
+                pass
+    return out
 
 
 async def set_setting(key: str, value: str | None) -> None:
@@ -62,6 +89,8 @@ async def set_setting(key: str, value: str | None) -> None:
     if value is None:
         await delete("settings", {"key": key})
     else:
+        if key in SECRET_KEYS:
+            value = crypto.encrypt_value(value)  # encrypted at rest in Supabase
         await _req("POST", "settings", {"on_conflict": "key"},
                    json={"key": key, "value": value, "updated_at": datetime.now(timezone.utc).isoformat()},
                    prefer="resolution=merge-duplicates")

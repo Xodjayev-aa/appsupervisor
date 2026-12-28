@@ -1,4 +1,5 @@
 """AppSupervisor API: FastAPI entrypoint for Vercel Serverless (api/index.py)."""
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -281,6 +282,42 @@ async def chat(body: ChatIn):
     return await agent.run_agent(body.message[:4000], "web")
 
 
+class ArenaIn(BaseModel):
+    message: str
+    model_a: str | None = None
+    model_b: str | None = None
+
+
+async def _arena_one(s: dict, label: str, model: str, prompt: str) -> dict:
+    start = time.time()
+    try:
+        msg = await agent.llm(s, model, [{"role": "system", "content": "You are a concise expert engineer. Answer directly."},
+                                         {"role": "user", "content": prompt}])
+        return {"label": label, "model": model, "reply": agent._strip(msg.get("content") or ""),
+                "ms": int((time.time() - start) * 1000), "error": None}
+    except Exception as e:
+        return {"label": label, "model": model, "reply": "",
+                "ms": int((time.time() - start) * 1000), "error": str(e)[:300]}
+
+
+@app.post("/api/arena", dependencies=[Depends(auth)])
+async def arena(body: ArenaIn):
+    """Arena Compare: run the same prompt on two configured models at once (planner vs coder
+    by default; if both resolve to the same model, B falls back to a distinct second model)."""
+    s = await db.get_settings()
+    if not s.get("ai_api_key"):
+        raise HTTPException(400, "AI API key not set. Add one in the Vault (or pick a provider preset).")
+    prompt = body.message[:4000]
+    model_a = body.model_a or agent._resolve_model(s.get("planner_model"), agent.PLANNER_DEFAULT)
+    model_b = body.model_b or agent._resolve_model(s.get("coder_model"), agent.CODER_DEFAULT)
+    if model_a == model_b and not body.model_b:
+        base = s.get("ai_base_url") or connections.DEFAULT_BASE
+        model_b = ("qwen/qwen-2.5-coder-32b-instruct:free" if "openrouter" in base
+                   else "gemini-2.5-pro" if "googleapis" in base else "openai/gpt-oss-20b")
+    a, b = await asyncio.gather(_arena_one(s, "A", model_a, prompt), _arena_one(s, "B", model_b, prompt))
+    return {"prompt": prompt, "a": a, "b": b}
+
+
 @app.get("/api/history", dependencies=[Depends(auth)])
 async def history(limit: int = 60):
     rows = await db.select("chat_history", order="id.desc", limit=str(min(limit, 200)))
@@ -331,6 +368,55 @@ async def register_uptime_webhook(request: Request):
     return await ut.register_webhook(s.get("uptime_api_key", ""), url)
 
 
+def _request_host(request: Request) -> str:
+    return request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+
+
+async def _triage_down_alert(s: dict, project: dict, q: dict, request: Request):
+    """Self-healing triage for a DOWN tracked app. Best-effort: never raises.
+
+    Audits the app, checks recent failures via the agent, and generates a
+    propose_fix patch WITHOUT committing — the owner approves in 1 click
+    (Telegram buttons or the web app pending-fix banner).
+    """
+    try:
+        res = await audit.run_audit(s.get("github_token"), project.get("github_repo"), project.get("live_url"))
+        await db.update("projects", {"id": project["id"]}, {"last_score": res["score"], "last_audit": res})
+        prompt = (
+            f"URGENT self-healing triage: UptimeRobot reports {project['name']} is DOWN. "
+            f"Details: {q.get('alertDetails', '')}. "
+            "Use vercel_failure_logs to check the latest failed deployment, and consider these audit findings:\n"
+            f"{audit.format_audit(project['name'], res)[:2000]}\n"
+            "Find the most likely root cause. If a code fix is clearly needed, call propose_fix with the "
+            "smallest safe patch — do NOT commit to main; the owner approves with 1 click."
+        )
+        prev_active = s.get("active_project_id")
+        await db.set_setting("active_project_id", project["id"])
+        try:
+            out = await agent.run_agent(prompt, "alert")
+        finally:
+            await db.set_setting("active_project_id", prev_active)
+        pending = bool(out.get("pending_fix"))
+        host = _request_host(request)
+        link = f"https://{host}/" if host else ""
+        lines = [f"Self-healing triage: {project['name']}", f"Audit: {res['score']}/100 ({res['status']})", "",
+                 (out.get("reply") or "")[:1200].strip()]
+        if pending:
+            lines += ["", f"A fix is proposed (not committed). Review & apply in 1 click: {link}"]
+        else:
+            lines += ["", "No automatic fix proposed — open the app to investigate."]
+        body = "\n".join(lines)
+        markup = {"inline_keyboard": [[{"text": "✅ Apply fix", "callback_data": "fix:apply"},
+                                      {"text": "Discard", "callback_data": "fix:cancel"}]]} if pending else None
+        if s.get("telegram_bot_token") and s.get("telegram_user_id"):
+            await tgw.send(s["telegram_bot_token"], s["telegram_user_id"], body, markup=markup)
+        if s.get("owner_email"):
+            subj = f"Triage: {project['name']} DOWN" + (" — fix proposed, approval needed" if pending else "")
+            await mailer.send_email(s, s["owner_email"], subj, body)
+    except Exception as e:  # triage is best-effort; the basic alert was already sent
+        print(f"triage error: {type(e).__name__}: {str(e)[:200]}")
+
+
 @app.api_route("/api/uptime-alert", methods=["GET", "POST"])
 async def uptime_alert(request: Request, secret: str = ""):
     if not hmac.compare_digest(secret, _derive("uptime")):
@@ -347,7 +433,20 @@ async def uptime_alert(request: Request, secret: str = ""):
     if project and kind in ("1", "2"):
         await db.update("projects", {"id": project["id"]}, {"last_status": "down" if kind == "1" else "healthy"})
     await db.log_chat("alert", text, "uptime", project and project["id"], {"state": state})
-    await tgw.notify_owner(await db.get_settings(), text)
+    s = await db.get_settings()
+    try:
+        await tgw.notify_owner(s, text)
+    except Exception as e:  # Telegram down must not block email/triage below
+        print(f"uptime alert telegram notify failed: {type(e).__name__}")
+    if kind == "1":
+        # Critical downtime also goes to the owner's email (when configured), alongside Telegram.
+        if s.get("owner_email"):
+            try:
+                await mailer.send_email(s, s["owner_email"], f"AppSupervisor alert: {mname} DOWN", text)
+            except Exception as e:
+                print(f"uptime alert email failed: {type(e).__name__}")
+        if project:
+            await _triage_down_alert(s, project, q, request)
     return {"ok": True}
 
 
@@ -361,6 +460,7 @@ async def get_settings():
         out[k] = {"set": bool(v), "value": None if k in db.SECRET_KEYS else v,
                   "hint": ("••••" + v[-4:]) if v and k in db.SECRET_KEYS and len(v) > 8 else ("••••" if v and k in db.SECRET_KEYS else None)}
     out["_env"] = {"supabase": bool(os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_SERVICE_KEY"))}
+    out["_presets"] = connections.PRESETS
     return out
 
 

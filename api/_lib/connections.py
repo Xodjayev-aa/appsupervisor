@@ -8,6 +8,21 @@ import uptime_tools as ut
 
 DEFAULT_BASE = "https://api.groq.com/openai/v1"
 
+# 1-click AI provider presets (Vault). All three speak the OpenAI-compatible API,
+# so switching provider = base URL + the provider's own API key + these model IDs.
+PRESETS = [
+    {"id": "groq", "name": "Groq (Fast Free)", "base_url": "https://api.groq.com/openai/v1",
+     "planner_model": "openai/gpt-oss-120b", "coder_model": "openai/gpt-oss-120b",
+     "note": "gpt-oss-120b is Groq's current free replacement for the retired "
+             "llama-3.3-70b-versatile (planner) and qwen/qwen3-32b (coder)."},
+    {"id": "gemini", "name": "Google AI Studio / Gemini (Free)",
+     "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+     "planner_model": "gemini-2.5-flash", "coder_model": "gemini-2.5-pro"},
+    {"id": "openrouter", "name": "OpenRouter (Free Coding Models)", "base_url": "https://openrouter.ai/api/v1",
+     "planner_model": "meta-llama/llama-3.3-70b-instruct:free",
+     "coder_model": "qwen/qwen-2.5-coder-32b-instruct:free"},
+]
+
 
 async def test_service(name: str, s: dict) -> dict:
     try:

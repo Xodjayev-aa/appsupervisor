@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import type { AccessUser, InviteResult, SettingField } from '../types'
+import type { AccessUser, InviteResult, ProviderPreset, SettingField } from '../types'
 
 interface FieldDef { key: string; label: string; secret?: boolean; placeholder?: string; testService?: string }
 
@@ -16,7 +16,16 @@ const FIELDS: FieldDef[] = [
   { key: 'telegram_bot_token', label: 'Telegram bot token', secret: true, testService: 'telegram' },
   { key: 'telegram_user_id', label: 'Telegram user ID (owner)' },
   { key: 'resend_api_key', label: 'Resend API key (sends login codes by email)', secret: true, testService: 'resend' },
-  { key: 'mail_from', label: 'Email “from” address (Resend; verified domain)', placeholder: 'AppSupervisor Login <login@yourdomain.com>' },
+  { key: 'mail_from', label: 'Email “from” address (legacy fallback for Resend)', placeholder: 'AppSupervisor Login <login@yourdomain.com>' },
+  { key: 'resend_from_email', label: 'Resend “from” email (agent mail + alerts)', placeholder: 'AppSupervisor <alerts@yourdomain.com>' },
+  { key: 'owner_email', label: 'Owner email (critical downtime alerts)', placeholder: 'you@example.com' },
+]
+
+// Mirror of api/_lib/connections.py PRESETS (server sends the canonical list as _presets).
+const FALLBACK_PRESETS: ProviderPreset[] = [
+  { id: 'groq', name: 'Groq (Fast Free)', base_url: 'https://api.groq.com/openai/v1', planner_model: 'openai/gpt-oss-120b', coder_model: 'openai/gpt-oss-120b' },
+  { id: 'gemini', name: 'Google AI Studio / Gemini (Free)', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', planner_model: 'gemini-2.5-flash', coder_model: 'gemini-2.5-pro' },
+  { id: 'openrouter', name: 'OpenRouter (Free Coding Models)', base_url: 'https://openrouter.ai/api/v1', planner_model: 'meta-llama/llama-3.3-70b-instruct:free', coder_model: 'qwen/qwen-2.5-coder-32b-instruct:free' },
 ]
 
 type SettingsResp = Record<string, SettingField | { supabase: boolean }>
@@ -70,6 +79,14 @@ export default function VaultModal({ onClose }: { onClose: () => void }) {
     return v && 'set' in v ? (v as SettingField) : undefined
   }
   const supabaseOk = ((settings._env as { supabase?: boolean } | undefined)?.supabase) ?? false
+  const presets = ((settings as Record<string, unknown>)['_presets'] as ProviderPreset[] | undefined)?.length
+    ? ((settings as Record<string, unknown>)['_presets'] as ProviderPreset[])
+    : FALLBACK_PRESETS
+
+  const applyPreset = (p: ProviderPreset) => {
+    setValues((v) => ({ ...v, ai_base_url: p.base_url, planner_model: p.planner_model, coder_model: p.coder_model }))
+    setErr(''); setNote(`${p.name} preset filled in below — paste that provider's API key into “AI API key”, then Save all.${p.note ? ` ${p.note}` : ''}`)
+  }
 
   const save = async (body: Record<string, string | null>, label: string) => {
     setBusy(label); setErr(''); setNote('')
@@ -104,6 +121,17 @@ export default function VaultModal({ onClose }: { onClose: () => void }) {
           Supabase env: {supabaseOk ? 'configured' : 'NOT configured — set SUPABASE_URL + SUPABASE_SERVICE_KEY in Vercel (see README)'}
           <button className="ml-2 underline" disabled={!!busy} onClick={() => test('supabase')}>Test</button>
         </div>
+        <section aria-label="AI provider presets" className="mb-3 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
+          <div className="text-xs font-medium text-zinc-300">AI provider presets — 1 click fills base URL + models</div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {presets.map((p) => (
+              <button key={p.id} type="button" className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => applyPreset(p)} title={`${p.planner_model} / ${p.coder_model}`}>
+                {p.name}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-600">Then paste that provider's API key above and press “Save all”. Arena Compare in chat lets you A/B two models.</p>
+        </section>
         {err && <div role="alert" className="mb-3 rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-xs text-red-200">{err}</div>}
         {note && <div className="mb-3 rounded-md border border-emerald-800 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">{note}</div>}
         <div className="space-y-3">
@@ -177,7 +205,7 @@ export default function VaultModal({ onClose }: { onClose: () => void }) {
         </section>
 
         <p className="mt-3 text-[11px] leading-relaxed text-zinc-500">
-          Secrets are write-only here: the server never returns them, only a hint (last 4 chars). Blank = unchanged, Clear = delete.
+          Secrets are write-only here and encrypted at rest in Supabase (key derived from APP_ACCESS_TOKEN): the server never returns them, only a hint (last 4 chars). Blank = unchanged, Clear = delete.
           After saving the Telegram bot token + your user ID, use “Set up Telegram webhook” in Health (or the README setWebhook URL).
         </p>
       </div>

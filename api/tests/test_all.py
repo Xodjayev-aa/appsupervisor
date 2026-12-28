@@ -311,7 +311,7 @@ PROTECTED = [("GET", "/api/state"), ("GET", "/api/history"), ("POST", "/api/chat
              ("POST", "/api/audit"), ("POST", "/api/cancel-fix"), ("GET", "/api/deployments"), ("GET", "/api/uptime"), ("GET", "/api/settings"),
              ("PUT", "/api/settings"), ("POST", "/api/settings/test/github"), ("POST", "/api/telegram/setup"),
              ("POST", "/api/projects"), ("PUT", "/api/active/x"), ("DELETE", "/api/projects/x"),
-             ("POST", "/api/uptime/register-webhook"), ("GET", "/api/access/invites"),
+             ("POST", "/api/uptime/register-webhook"), ("POST", "/api/arena"), ("GET", "/api/access/invites"),
              ("POST", "/api/access/invites"), ("DELETE", "/api/access/invites/x@y.z")]
 
 
@@ -448,8 +448,30 @@ def test_vault_never_leaks_secrets_and_updates(w):
     w.client.put("/api/settings", headers=w.auth, json={"github_token": "", "vercel_token": None, "evil": "1",
                                                           "active_project_id": "hacked", "coder_model": " m "})
     s = w.sb.settings()
-    assert s["github_token"] == "ghp_x" and "vercel_token" not in s and "evil" not in s
+    assert s["github_token"].startswith("enc$v1$") and "ghp_x" not in s["github_token"]  # encrypted at rest (lazily migrated)
+    assert w.index.db.crypto.decrypt_value(s["github_token"]) == "ghp_x"  # ...and transparently decryptable
+    assert "vercel_token" not in s and "evil" not in s
     assert "active_project_id" not in s and s["coder_model"] == "m"
+
+
+def test_vault_secrets_encrypted_at_rest_and_legacy_plaintext_still_works(w):
+    # New saves are ciphertext at rest; the plaintext appears nowhere in the stored row.
+    r = w.client.put("/api/settings", headers=w.auth, json={"github_token": "ghp_newsecret9999"})
+    assert r.status_code == 200
+    stored = [row for row in w.sb.t["settings"] if row["key"] == "github_token"][0]["value"]
+    assert stored.startswith("enc$v1$") and "ghp_newsecret9999" not in stored
+    # Transparent decryption: service tests work, and the API still never returns the secret.
+    assert w.client.post("/api/settings/test/github", headers=w.auth).json()["ok"] is True
+    out = w.client.get("/api/settings", headers=w.auth).json()
+    assert out["github_token"]["set"] and out["github_token"]["value"] is None and out["github_token"]["hint"].endswith("9999")
+    assert out["_presets"] and {p["id"] for p in out["_presets"]} == {"groq", "gemini", "openrouter"}
+    # Legacy plaintext rows (pre-encryption vaults) keep working and lazily re-encrypt.
+    w.sb.put(github_token="ghp_legacyplain")
+    assert w.client.post("/api/settings/test/github", headers=w.auth).json()["ok"] is True
+    out = w.client.get("/api/settings", headers=w.auth).json()
+    assert out["github_token"]["hint"].endswith("lain")
+    stored2 = [row for row in w.sb.t["settings"] if row["key"] == "github_token"][0]["value"]
+    assert stored2.startswith("enc$v1$") and "legacyplain" not in stored2
 
 
 def test_vault_service_tests(w):
@@ -815,6 +837,37 @@ def test_tg_error_message_is_short_and_safe(w):
     assert r.status_code == 200 and r.json() == {"ok": False} and w.tg.sent == []  # settings read itself failed -> nothing to reply with, still 200
 
 
+# --------------------------------------------------------------------------- 4b. arena + email tool
+def test_arena_endpoint_runs_two_models(w):
+    w.llm.steps = [final("second answer")]
+    r = w.client.post("/api/arena", headers=w.auth, json={"message": "write a haiku"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["a"]["model"] == "openai/gpt-oss-120b" and body["a"]["error"] is None
+    assert body["a"]["reply"] == w.llm.coder_out.strip()  # same default model as the fake's coder branch
+    assert body["b"]["model"] == "openai/gpt-oss-20b" and body["b"]["reply"] == "second answer" and body["b"]["error"] is None
+    assert body["a"]["ms"] >= 0 and body["b"]["ms"] >= 0
+    # explicit models override both defaults
+    r = w.client.post("/api/arena", headers=w.auth, json={"message": "hi", "model_a": "m1", "model_b": "m2"})
+    assert r.status_code == 200  # per-model errors are captured, not raised (fake has no steps left for these)
+
+
+def test_agent_send_email_tool(w):
+    sent = []
+
+    def resend_handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "em_42"})
+
+    w.mock.post("https://api.resend.com/emails").mock(side_effect=resend_handler)
+    w.sb.put(resend_from_email="AppSupervisor <alerts@example.com>")
+    w.llm.steps = [tool_step(tc("send_email", '{"to":"boss@example.com","subject":"Audit summary","body":"All healthy."}')), final("Emailed boss@example.com.")]
+    r = chat(w, "email the audit summary to boss@example.com")
+    assert r.json()["reply"] == "Emailed boss@example.com."
+    assert sent and sent[0]["to"] == ["boss@example.com"] and sent[0]["subject"] == "Audit summary"
+    assert "All healthy." in sent[0]["text"] and sent[0]["from"] == "AppSupervisor <alerts@example.com>"
+
+
 # --------------------------------------------------------------------------- 5. uptime
 def alert(w, qs, method="GET"):
     return w.client.request(method, f"/api/uptime-alert?secret={w.index._derive('uptime')}{qs}")
@@ -822,16 +875,51 @@ def alert(w, qs, method="GET"):
 
 def test_uptime_alert_down_then_up(w):
     p = add_project(w, name="My App", url="https://app.test/", mon="777")
+    w.gh.add_repo("octo/demo", {"README.md": "x", ".gitignore": "x", "vercel.json": "{}", "main.py": "print(1)"})
+    w.mock.get("https://app.test").mock(return_value=httpx.Response(200, text="<html></html>", headers={
+        "strict-transport-security": "1", "x-content-type-options": "1", "x-frame-options": "1", "content-security-policy": "1"}))
+    w.llm.steps = [final("Root cause: bad deploy. No safe automatic patch.")]
     r = alert(w, "&monitorID=777&monitorURL=https://app.test&monitorFriendlyName=My%20App&alertType=1&alertDetails=Connection%20Timeout")
     assert r.status_code == 200
     assert p["last_status"] == "down"
-    row = w.sb.t["chat_history"][-1]
+    row = w.sb.t["chat_history"][0]
     assert row["role"] == "alert" and row["source"] == "uptime" and "My App is DOWN" in row["content"] and row["project_id"] == p["id"]
-    assert w.tg.sent[-1]["chat_id"] == str(OWNER_ID) and "ALERT: My App is DOWN" in w.tg.texts[-1]
+    # basic alert first, then the self-healing triage summary
+    assert w.tg.sent[0]["chat_id"] == str(OWNER_ID) and "ALERT: My App is DOWN" in w.tg.texts[0]
+    assert "Self-healing triage" in w.tg.texts[-1] and "No automatic fix proposed" in w.tg.texts[-1]
     alert(w, "&monitorID=777&monitorFriendlyName=My%20App&alertType=2", method="POST")
     assert p["last_status"] == "healthy" and "is UP" in w.tg.texts[-1]
-    # alert rows appear in the web feed
-    assert [h["role"] for h in w.client.get("/api/history", headers=w.auth).json()] == ["alert", "alert"]
+    # alert + triage rows appear in the web feed
+    assert [h["role"] for h in w.client.get("/api/history", headers=w.auth).json()] == ["alert", "user", "assistant", "alert"]
+
+
+def test_uptime_down_triage_proposes_fix_and_emails_owner(w):
+    sent = []
+
+    def resend_handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "em_9"})
+
+    w.mock.post("https://api.resend.com/emails").mock(side_effect=resend_handler)
+    w.sb.put(owner_email="owner@example.com", resend_from_email="AppSupervisor <alerts@example.com>")
+    p = add_project(w, name="My App", url="https://app.test/", mon="777")
+    w.gh.add_repo("octo/demo", {"a.py": "1\n"})
+    w.mock.get("https://app.test").mock(return_value=httpx.Response(200, text="<html></html>", headers={
+        "strict-transport-security": "1", "x-content-type-options": "1", "x-frame-options": "1", "content-security-policy": "1"}))
+    w.llm.coder_out = "2\n"
+    w.llm.steps = [tool_step(tc("propose_fix", '{"path":"a.py","instruction":"fix the crash","summary":"fix crash"}')),
+                   final("Proposed fix for a.py.")]
+    r = alert(w, "&monitorID=777&monitorURL=https://app.test&monitorFriendlyName=My%20App&alertType=1&alertDetails=HTTP%20503")
+    assert r.status_code == 200
+    assert w.gh.commits == []  # triage proposes, never auto-commits to main
+    assert "pending_fix" in w.sb.settings()
+    tri = w.tg.sent[-1]
+    assert "Self-healing triage" in tri["text"] and "fix is proposed" in tri["text"] and "https://" in tri["text"]
+    kb = tri["reply_markup"]["inline_keyboard"][0]
+    assert [b["callback_data"] for b in kb] == ["fix:apply", "fix:cancel"]
+    # owner emailed twice: basic DOWN alert + triage summary, from the configured professional sender
+    assert len(sent) == 2 and sent[0]["to"] == ["owner@example.com"] and "DOWN" in sent[0]["subject"]
+    assert sent[1]["from"] == "AppSupervisor <alerts@example.com>" and "fix proposed" in sent[1]["subject"]
 
 
 def test_uptime_alert_with_missing_params_and_unmatched_monitor(w):

@@ -1,4 +1,4 @@
-import type { AccessUser, Audit, ChatMsg, Deployment, InviteResult, Monitor, Project, SettingField } from './types'
+import type { AccessUser, ArenaResult, Audit, ChatMsg, Deployment, InviteResult, Monitor, Project, SettingField } from './types'
 
 const TIMEOUT_MS = 60_000
 const KEY = 'appsupervisor.token'
@@ -48,6 +48,7 @@ export const api = {
   setActive: (id: string) => req('PUT', `/api/active/${id}`),
   history: () => req<ChatMsg[]>('GET', '/api/history'),
   chat: (message: string) => req<{ reply: string; pending_fix: boolean }>('POST', '/api/chat', { message }),
+  arena: (message: string) => req<ArenaResult>('POST', '/api/arena', { message }),
   commitFix: () => req<{ ok: boolean; message: string }>('POST', '/api/commit-fix'),
   audit: () => req<Audit>('POST', '/api/audit'),
   deployments: () => req<Deployment[]>('GET', '/api/deployments'),

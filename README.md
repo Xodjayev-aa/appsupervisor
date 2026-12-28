@@ -56,7 +56,24 @@ Everything else is entered at runtime in the web app’s **Vault** (never in Ver
 never in code): Groq/OpenAI-compatible AI key (+ optional base URL/models), GitHub PAT,
 Vercel token (+ team ID), UptimeRobot API key, Telegram bot token + your Telegram user ID.
 Use each field’s **Test** button to verify it. Secrets are write-only in the UI
-(the server only ever returns “set” + last-4 hint).
+(the server only ever returns “set” + last-4 hint) and are **encrypted at rest** in
+Supabase (`enc$v1$…`, key derived from `APP_ACCESS_TOKEN` via `api/_lib/crypto.py`;
+legacy plaintext values keep working and are re-encrypted lazily on next read).
+
+### AI provider presets + Arena Compare
+
+The Vault’s one-click presets fill the base URL + planner/coder models for
+**Groq (Fast Free)**, **Google AI Studio / Gemini (Free)**, and
+**OpenRouter (Free Coding Models)** — then paste that provider’s API key and Save all.
+(Two of the originally suggested Groq IDs, `llama-3.3-70b-versatile` and `qwen/qwen3-32b`,
+were shut down by Groq in 2026; the preset uses the current `openai/gpt-oss-120b`.)
+In chat, the **Arena** toggle sends your prompt to two models at once
+(`POST /api/arena`, planner vs coder by default) and renders both answers side by side —
+**Pick winner** highlights it and saves it as your coder model.
+
+The agent also has a `send_email` tool (Resend): ask it to email a deployment/audit
+report or a test code, and it will. Set `resend_from_email` (professional sender, verified
+domain) and `owner_email` in the Vault to also receive critical downtime alerts by email.
 
 ### Allowed people (email login codes)
 
@@ -68,7 +85,7 @@ Vault, all key/settings endpoints, invite management, webhook setup and project 
 **owner-only** (403). The owner can revoke an email anytime.
 
 Email delivery uses [Resend](https://resend.com) (BYOK): add a Resend API key in the Vault
-(and optionally a verified “from” address in `mail_from`; the default `onboarding@resend.app`
+(and optionally a verified “from” address in `resend_from_email`/`mail_from`; the default `onboarding@resend.dev`
 sender only delivers to the Resend account owner’s email). **Without** a Resend key configured,
 no email is sent and the Vault shows the code to the owner instead, so the owner can forward
 it manually — inviting still works end-to-end.
@@ -105,6 +122,12 @@ Apply/Cancel buttons right in the chat.
 
 UptimeRobot alerts work the same way: **Health → “Register Uptime webhook”** registers
 `https://appsupervisor.vercel.app/api/uptime-alert?secret=<derived-token>` as an alert contact.
+
+On a **down** alert for a tracked app the bot also self-heals: it emails the owner
+(if `owner_email` is set), runs an audit + agent triage (checks failed Vercel
+deployments, finds the likely root cause), and — if a fix looks safe — generates a
+`propose_fix` patch **without committing**. You get the summary on Telegram with
+Apply/Discard buttons (and a link to the web app) for 1-click approval.
 
 ## Local development / tests
 

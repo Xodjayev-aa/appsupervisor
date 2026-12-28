@@ -8,6 +8,7 @@ import github_tools as gt
 import vercel_tools as vt
 import uptime_tools as ut
 import supervisor_audit as audit
+import email_tools as mailer
 from connections import DEFAULT_BASE
 
 PLANNER_DEFAULT = "openai/gpt-oss-120b"   # Groq retired llama-3.3-70b-versatile (2026-08-16, free/dev tiers); this is Groq's recommended replacement
@@ -30,6 +31,8 @@ happened unless a tool confirmed it. Active app: {active}. Rules:
 - 'Why did my Vercel build fail' -> vercel_failure_logs, explain the root cause, then propose_fix for each file to change \
 (the user applies it with one click; do NOT commit without being asked).
 - Prefer committing to a branch named like 'appsupervisor/<slug>' unless the user says 'main'.
+- 'Email X to <addr>' / 'send me a test code' -> send_email (deployment reports, audit summaries, OTP test codes). \
+Never put secrets/API keys in an email body.
 - Keep final answers short: what changed, where, next step. Never print secrets."""
 
 
@@ -58,6 +61,8 @@ TOOLS = [
           {"path": S, "instruction": S, "summary": S}, ["path", "instruction"]),
     _tool("vercel_redeploy", "Redeploy the latest production deployment of the active app."),
     _tool("uptime_status", "Live UptimeRobot monitor status."),
+    _tool("send_email", "Send an email via Resend: deployment reports, audit summaries, or a test/OTP code. "
+          "Never include secrets in the body.", {"to": S, "subject": S, "body": S}, ["to", "subject", "body"]),
 ]
 
 
@@ -217,6 +222,8 @@ async def run_tool(ctx: Ctx, name: str, a: dict) -> str:
         return json.dumps(await vt.redeploy(ctx.vtok, d["id"], ctx.vproj, s.get("vercel_team_id")))
     if name == "uptime_status":
         return json.dumps(await ut.monitors(s.get("uptime_api_key", "")))
+    if name == "send_email":
+        return json.dumps(await mailer.send_email(s, a["to"], a["subject"], a["body"]))
     return f"Unknown tool {name}"
 
 
