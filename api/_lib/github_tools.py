@@ -22,6 +22,21 @@ async def whoami(token: str) -> dict:
     return await gh(token, "GET", "/user")
 
 
+async def get_repo(token: str, repo: str) -> dict:
+    return await gh(token, "GET", f"/repos/{repo}")
+
+
+async def list_commits(token: str, repo: str, limit: int = 10) -> list[dict]:
+    rows = await gh(token, "GET", f"/repos/{repo}/commits", params={"per_page": str(limit)})
+    out = []
+    for c in rows or []:
+        commit = c.get("commit") or {}
+        out.append({"sha": (c.get("sha") or "")[:7], "message": (commit.get("message") or "").splitlines()[0][:120] if commit.get("message") else "",
+                    "author": (commit.get("author") or {}).get("name"), "date": (commit.get("author") or {}).get("date"),
+                    "url": c.get("html_url")})
+    return out
+
+
 async def default_branch(token: str, repo: str) -> str:
     return (await gh(token, "GET", f"/repos/{repo}"))["default_branch"]
 

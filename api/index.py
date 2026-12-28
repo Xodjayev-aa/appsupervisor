@@ -169,16 +169,16 @@ async def _send_code(email: str, code: str, settings: dict, request: Request | N
 
 @app.post("/api/auth/request-code")
 async def request_code(body: EmailIn, request: Request):
-    """Self-service: email a fresh code, but only if that email is allowed. Always generic-200 (no enumeration)."""
+    """Self-service: email a fresh code to any valid email (no invite list; revoked emails stay blocked). Generic-200."""
     email = _norm_email(body.email, strict=False)
     if EMAIL_RE.match(email):
         user = await db.get_access_user(email)
-        s = await db.get_settings()
-        owner_email = (s.get("owner_email") or "").strip().lower()
-        # The owner's own Vault email is always allowed (implicit invite; _issue_code upserts the row).
-        if (user and not user.get("revoked")) or (owner_email and email == owner_email):
+        if user and user.get("revoked"):
+            pass  # explicitly blocked by the owner (revoke in Vault stays as a blocklist)
+        else:
+            # No invite list: any valid email may sign in with a code (_issue_code upserts the row).
             code = await _issue_code(email)
-            await _send_code(email, code, s, request)
+            await _send_code(email, code, await db.get_settings(), request)
     return {"ok": True, "message": "If this email is allowed to use AppSupervisor, a fresh code is on its way."}
 
 

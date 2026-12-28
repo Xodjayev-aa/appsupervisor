@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api'
-import type { AccessUser, InviteResult, ProviderPreset, SettingField } from '../types'
+import type { AccessUser, ProviderPreset, SettingField } from '../types'
 
 interface FieldDef { key: string; label: string; secret?: boolean; placeholder?: string; testService?: string }
 
@@ -37,8 +37,6 @@ export default function VaultModal({ onClose }: { onClose: () => void }) {
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState('')
   const [invites, setInvites] = useState<AccessUser[]>([])
-  const [inviteEmail, setInviteEmail] = useState('')
-  const [inviteResult, setInviteResult] = useState<InviteResult | null>(null)
 
   const load = useCallback(async () => {
     try { setSettings(await api.settings()); setErr('') }
@@ -52,20 +50,6 @@ export default function VaultModal({ onClose }: { onClose: () => void }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-
-  const invite = async () => {
-    const email = inviteEmail.trim()
-    if (!email || busy) return
-    setBusy('invite'); setErr(''); setNote(''); setInviteResult(null)
-    try {
-      const r = await api.createInvite(email)
-      setInviteResult(r)
-      setInviteEmail('')
-      if (r.email_sent) setNote(`Access code emailed to ${r.email}.`)
-      await load()
-    } catch (e: any) { setErr(e?.message || 'Invite failed') }
-    setBusy('')
-  }
 
   const revoke = async (email: string) => {
     setBusy(`revoke:${email}`); setErr('')
@@ -159,29 +143,15 @@ export default function VaultModal({ onClose }: { onClose: () => void }) {
         <button className="btn-primary mt-4 w-full" disabled={!!busy} onClick={saveAll}>Save all filled fields</button>
 
         <section aria-labelledby="allowed-people-heading" className="mt-6 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
-          <h3 id="allowed-people-heading" className="text-sm font-semibold">Allowed people</h3>
+          <h3 id="allowed-people-heading" className="text-sm font-semibold">Email access</h3>
           <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-            Invite an email and they get a 6-digit login code (15 minutes, 5 tries) in a professional-looking email
-            from the “from” address above. No new account needed — just set that address to your own verified domain
-            (e.g. AppSupervisor Login &lt;login@your-domain.com&gt;). Until a domain is verified, Resend's default sender only
-            delivers to your own inbox, so the code is shown to you here to forward yourself. Invited users can use the
-            app/chat, but cannot open this Vault or change keys.
+            No invite needed: anyone can sign in with a 6-digit email code (15 minutes, 5 tries) sent to whatever
+            email they enter. Emails that have requested a code appear below — use Revoke to block one. Email users
+            can use the app/chat, but cannot open this Vault or change keys. For a professional sender, set a verified
+            domain in “Resend from email” above; until then Resend's default sender only delivers to your own Resend
+            account email.
           </p>
-          <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); invite() }}>
-            <label htmlFor="invite-email" className="sr-only">Email to allow</label>
-            <input id="invite-email" className="input" type="email" autoComplete="off" placeholder="person@example.com"
-              value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
-            <button type="submit" className="btn-primary shrink-0" disabled={!!busy || !inviteEmail.trim()}>
-              {busy === 'invite' ? 'Sending…' : 'Invite'}
-            </button>
-          </form>
-          {inviteResult && !inviteResult.email_sent && inviteResult.code && (
-            <div role="alert" className="mt-3 rounded-md border border-amber-800 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
-              No email was sent ({inviteResult.detail || 'no email provider configured'}). Give this code to{' '}
-              <strong>{inviteResult.email}</strong> yourself — it expires in {inviteResult.expires_minutes} minutes:
-              <div className="mt-1 select-all text-center font-mono text-xl font-bold tracking-[0.3em] text-amber-100">{inviteResult.code}</div>
-            </div>
-          )}
+          {invites.length === 0 && <p className="mt-2 text-xs text-zinc-600">No email logins yet.</p>}
           {invites.length > 0 && (
             <ul className="mt-3 space-y-1">
               {invites.map((u) => (

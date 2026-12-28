@@ -75,20 +75,32 @@ The agent also has a `send_email` tool (Resend): ask it to email a deployment/au
 report or a test code, and it will. Set `resend_from_email` (professional sender, verified
 domain) and `owner_email` in the Vault to also receive critical downtime alerts by email.
 
-### Allowed people (email login codes)
+The agent is fed rich, secret-free context on every run — the active repo’s file tree,
+its last audit findings, live URL, and which integrations are configured — and the coder
+model additionally receives the project’s config/manifest files (`package.json`,
+`requirements.txt`, `vercel.json`, Tailwind/TS configs, README) when generating code.
+Its toolbelt: `list_files`, `read_file`, **`search_code`** (pattern search across the
+repo), **`recent_commits`**, **`repo_info`**, `write_code`, `propose_fix`, `run_audit`,
+`vercel_status`, `vercel_failure_logs`, `vercel_redeploy`, `uptime_status`, `send_email`,
+`create_repo`, `register_app`, `switch_app`, `list_apps`.
 
-Other people don’t need your owner token. In the Vault’s **Allowed people** section, invite
-their email. They then sign in at **Email code** on the login screen: they enter their email,
-get a 6-digit code (valid 15 minutes, 5 attempts, single-use — only an HMAC hash is stored),
-and receive a 30-day user session. User sessions can use the shared workspace/chat, but the
-Vault, all key/settings endpoints, invite management, webhook setup and project deletion are
-**owner-only** (403). The owner can revoke an email anytime.
+### Email login codes (no invite list)
+
+There is **no invite list**: anyone can sign in at **Email code** on the login screen with
+any email address — they enter their email, get a 6-digit code (valid 15 minutes, 5 attempts,
+single-use — only an HMAC hash is stored), and receive a 30-day user session. User sessions
+can use the shared workspace/chat, but the Vault, all key/settings endpoints, invite
+management, webhook setup and project deletion are **owner-only** (403). The Vault’s
+**Email access** section lists emails that have requested codes; **Revoke** blocks an email
+(a blocklist, not an allowlist). ⚠️ Because login is open to any emailed address, don’t share
+the app URL publicly — email-code users can still drive the (Vault-less) agent chat.
 
 Email delivery uses [Resend](https://resend.com) (BYOK): add a Resend API key in the Vault
 (and optionally a verified “from” address in `resend_from_email`/`mail_from`; the default `onboarding@resend.dev`
 sender only delivers to the Resend account owner’s email). **Without** a Resend key configured,
 no email is sent and the Vault shows the code to the owner instead, so the owner can forward
-it manually — inviting still works end-to-end.
+it manually — codes still work end-to-end. (The owner-only `POST /api/access/invites`
+endpoint also remains for creating a code on someone’s behalf.)
 
 ## 4. Telegram webhook
 

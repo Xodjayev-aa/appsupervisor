@@ -25,15 +25,28 @@ def _resolve_model(configured: str | None, default: str) -> str:
     return default if not configured or configured in _RETIRED_MODELS else configured
 MAX_STEPS = 8
 
-SYSTEM = """You are AppSupervisor, a concise DevOps + coding agent. You act through tools; never claim an action \
-happened unless a tool confirmed it. Active app: {active}. Rules:
-- 'Create a repo' -> create_repo. 'Fix/add X in repo' -> list_files, read_file as needed, then write_code per file.
-- 'Why did my Vercel build fail' -> vercel_failure_logs, explain the root cause, then propose_fix for each file to change \
-(the user applies it with one click; do NOT commit without being asked).
-- Prefer committing to a branch named like 'appsupervisor/<slug>' unless the user says 'main'.
+SYSTEM = """You are AppSupervisor, an autonomous senior software/DevOps engineer agent. You act through tools; never claim an action \
+happened unless a tool confirmed it. Active app: {active}. The Context section (when present) gives you the \
+project's file tree, last audit, and configured integrations — use it before spending tool calls.
+
+Engineering playbook:
+- Explore before editing: repo_info + recent_commits for orientation, list_files/search_code to locate code, \
+read_file for anything you will change. Never guess file contents.
+- 'Create a repo' -> create_repo; then, if asked for a real app (not just the starter), write_code complete, \
+working files (frontend + api + config as the stack requires) instead of placeholders/TODOs.
+- 'Fix/add X in repo' -> inspect first, then write_code per file with a fully self-contained instruction \
+(the coder sees the current file + project context, not your reasoning). Commit to a branch \
+'appsupervisor/<slug>' unless the user says 'main'. write_code COMMITS immediately — use it when the user \
+asked you to implement/commit; use propose_fix (no commit, 1-click approval) when unsure or for risky fixes.
+- 'Why did my Vercel build fail' / site down -> vercel_failure_logs + recent_commits + run_audit to triangulate \
+the root cause, explain it briefly, then propose_fix the smallest safe patch.
+- After any committed change or fix: say what changed (files), where (branch/repo), and the concrete next \
+verification step (audit / redeploy / open the app). Never claim tests or builds pass unless a tool confirmed it.
 - 'Email X to <addr>' / 'send me a test code' -> send_email (deployment reports, audit summaries, OTP test codes). \
 Never put secrets/API keys in an email body.
-- Keep final answers short: what changed, where, next step. Never print secrets."""
+- Keep changes minimal and consistent with the existing code/config in Context. No placeholder code, no \
+invented APIs, no new dependencies unless clearly necessary and noted.
+- Keep final answers short and concrete. Never print secrets."""
 
 
 def _tool(name, desc, props=None, required=None):
@@ -63,6 +76,10 @@ TOOLS = [
     _tool("uptime_status", "Live UptimeRobot monitor status."),
     _tool("send_email", "Send an email via Resend: deployment reports, audit summaries, or a test/OTP code. "
           "Never include secrets in the body.", {"to": S, "subject": S, "body": S}, ["to", "subject", "body"]),
+    _tool("search_code", "Search the active repo's files for a text pattern (case-insensitive, per line). "
+          "Returns path:line matches. Use before reading whole files.", {"pattern": S}, ["pattern"]),
+    _tool("recent_commits", "Latest commits on the active repo (sha, message, author, date)."),
+    _tool("repo_info", "Active repo metadata: default branch, language, size, open issues, last push."),
 ]
 
 
@@ -139,11 +156,30 @@ async def _generate(ctx: Ctx, path: str, instruction: str, ref: str | None = Non
         if "404" not in str(e):
             raise
     model = _resolve_model(ctx.s.get("coder_model"), CODER_DEFAULT)
-    prompt = (f"File: {path}\nCurrent content (empty = new file):\n<<<\n{old}\n>>>\n\nTask: {instruction}\n\n"
+    # Feed the coder project context: config/manifest files so generated code matches the stack.
+    context = ""
+    try:
+        tree = set(await gt.get_tree(ctx.gh, ctx.repo, ref))
+    except Exception:
+        tree = set()
+    parts = []
+    for cand in ("package.json", "frontend/package.json", "requirements.txt", "vercel.json", "tailwind.config.js",
+                 "frontend/tailwind.config.js", "tsconfig.json", "frontend/tsconfig.json", "README.md"):
+        if cand != path and cand in tree:
+            try:
+                parts.append(f"--- {cand} ---\n{(await gt.get_file(ctx.gh, ctx.repo, cand, ref))['content'][:1500]}")
+            except Exception:
+                pass
+    if parts:
+        context = ("\n".join(parts))[:6000]
+    prompt = (f"File: {path}\nCurrent content (empty = new file):\n<<<\n{old}\n>>>\n\n"
+              + (f"Project context (match the stack/configs; do not copy these into the output):\n{context}\n\n" if context else "")
+              + f"Task: {instruction}\n\n"
               "Return ONLY the complete new file content. No explanations, no markdown fences.")
     msg = await llm(ctx.s, model, [
         {"role": "system", "content": "You are an expert engineer (HTML, Tailwind CSS, Python, C++, TypeScript). "
-                                      "Write clean, minimal, production-quality code."},
+                                      "Write clean, minimal, production-quality code. Follow the project's existing "
+                                      "conventions and configs, keep imports consistent, and never emit placeholder or TODO code."},
         {"role": "user", "content": prompt}], temperature=0.1)
     return old, _strip(msg.get("content", ""))
 
@@ -222,6 +258,31 @@ async def run_tool(ctx: Ctx, name: str, a: dict) -> str:
         return json.dumps(await vt.redeploy(ctx.vtok, d["id"], ctx.vproj, s.get("vercel_team_id")))
     if name == "uptime_status":
         return json.dumps(await ut.monitors(s.get("uptime_api_key", "")))
+    if name == "repo_info":
+        r = await gt.get_repo(ctx.gh, ctx.repo)
+        return json.dumps({k: r.get(k) for k in ("full_name", "default_branch", "language", "open_issues_count", "pushed_at", "size", "description")})
+    if name == "recent_commits":
+        return json.dumps(await gt.list_commits(ctx.gh, ctx.repo, 10))
+    if name == "search_code":
+        needle = (a.get("pattern") or "").lower()
+        if not needle:
+            return "Empty pattern."
+        hits: list[str] = []
+        for fpath in (await gt.get_tree(ctx.gh, ctx.repo))[:60]:
+            if len(hits) >= 40:
+                break
+            try:
+                content = (await gt.get_file(ctx.gh, ctx.repo, fpath))["content"]
+            except Exception:
+                continue
+            if len(content) > 30000:
+                continue
+            for i, line in enumerate(content.splitlines(), 1):
+                if needle in line.lower():
+                    hits.append(f"{fpath}:{i}: {line.strip()[:200]}")
+                    if len(hits) >= 40:
+                        break
+        return "\n".join(hits) or "No matches."
     if name == "send_email":
         return json.dumps(await mailer.send_email(s, a["to"], a["subject"], a["body"]))
     return f"Unknown tool {name}"
@@ -243,8 +304,29 @@ async def run_agent(message: str, source: str = "web") -> dict:
     project = await db.active_project(s)
     ctx = Ctx(s, project)
     hist = (await db.select("chat_history", role="in.(user,assistant)", order="id.desc", limit="8"))[::-1]
-    msgs: list = [{"role": "system", "content": SYSTEM.format(
-        active=f"{project['name']} ({project.get('github_repo')})" if project else "none")}]
+    # Feed the planner rich (secret-free) context: file tree, last audit, configured integrations.
+    context_lines: list[str] = []
+    if project:
+        if project.get("live_url"):
+            context_lines.append(f"Live URL: {project['live_url']}")
+        la = project.get("last_audit") or {}
+        if la:
+            context_lines.append(f"Last audit: {la.get('score')}/100 ({la.get('status')})")
+            for f in (la.get("findings") or [])[:5]:
+                context_lines.append(f"- [{f.get('severity')}] {f.get('message')} (-{f.get('penalty')})")
+        if s.get("github_token") and project.get("github_repo"):
+            try:
+                tree = await gt.get_tree(s.get("github_token", ""), project["github_repo"])
+                if tree:
+                    context_lines.append("Repo files:\n" + "\n".join(tree[:300])[:3000])
+            except Exception:
+                pass
+    configured = [k for k in ("github_token", "vercel_token", "uptime_api_key", "resend_api_key", "telegram_bot_token") if s.get(k)]
+    context_lines.append("Configured integrations: " + (", ".join(configured) or "none"))
+    system = SYSTEM.format(active=f"{project['name']} ({project.get('github_repo')})" if project else "none")
+    if context_lines:
+        system += "\n\nContext:\n" + "\n".join(context_lines)
+    msgs: list = [{"role": "system", "content": system}]
     msgs += [{"role": h["role"], "content": h["content"][:1500]} for h in hist]
     msgs.append({"role": "user", "content": message})
     await db.log_chat("user", message, source, project and project["id"])

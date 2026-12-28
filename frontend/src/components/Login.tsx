@@ -17,7 +17,7 @@ export default function Login({ onDone }: { onDone: () => void }) {
   const [token, setLocalToken] = useState('')
   const [err, setErr] = useState('')
   const [note, setNote] = useState(fromLink
-    ? 'Your email was filled in from the invite link. Enter the 6-digit code from that email — or resend a fresh code below.'
+    ? 'Your email was filled in from the email link. Enter the 6-digit code from that email — or resend a fresh code below.'
     : '')
   const [busy, setBusy] = useState(false)
 
@@ -113,7 +113,7 @@ export default function Login({ onDone }: { onDone: () => void }) {
               </button>
               <p className="text-center text-[11px] leading-relaxed text-zinc-600">
                 {step === 'email'
-                  ? 'Only people the developer has invited can sign in. Need access? Ask the developer to invite your email (Vault → Allowed people).'
+                  ? 'Any email works — we’ll send a 6-digit code to the address you enter. No invite needed.'
                   : "Didn't get it? Check spam / promotions, correct the email above, or resend a new code."}
               </p>
             </form>
