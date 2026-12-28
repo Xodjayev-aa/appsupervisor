@@ -94,7 +94,14 @@ the webhook requires the `X-Telegram-Bot-Api-Secret-Token` header to match the t
 from `APP_ACCESS_TOKEN`. So either use the in-app button above, or add
 `&secret_token=<derived-token>&allowed_updates=["message","callback_query"]&drop_pending_updates=true`
 yourself. Then message your bot `/start` to verify all integrations show OK.
-Only your Telegram user ID is honoured; everyone else is silently ignored.
+Only your Telegram user ID is honoured; everyone else is silently ignored
+(a stranger pressing `/start` only gets their own Telegram ID back, handy for Vault setup).
+
+Bot commands (also registered as Telegram's `/` menu, with quick-action buttons
+shown after `/start`): `/start` `/status` (integration health), `/apps` (tracked apps +
+scores), `/repo <name>` (switch active app), `/audit` (audit the active app), `/help`.
+Anything else you type runs the agent on the active app, and proposed fixes get
+Apply/Cancel buttons right in the chat.
 
 UptimeRobot alerts work the same way: **Health → “Register Uptime webhook”** registers
 `https://appsupervisor.vercel.app/api/uptime-alert?secret=<derived-token>` as an alert contact.

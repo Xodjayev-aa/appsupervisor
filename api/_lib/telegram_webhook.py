@@ -13,7 +13,8 @@ HELP = (
     "/apps — list tracked apps and their health scores\n"
     "/repo <name> — switch the active app\n"
     "/audit — audit the active app\n"
-    "Or just type what you want done and I'll run the agent on the active app."
+    "Or just type what you want done and I'll run the agent on the active app.\n"
+    "(Tap the buttons below for quick actions.)"
 )
 # Registered with Telegram on webhook setup so the "/" menu shows the commands.
 COMMANDS = [
@@ -23,6 +24,16 @@ COMMANDS = [
     {"command": "audit", "description": "Audit the active app"},
     {"command": "help", "description": "Show bot help"},
 ]
+# Persistent reply keyboard shown on /start so the bot is thumb-friendly on a phone.
+KEYBOARD = {
+    "keyboard": [
+        [{"text": "📊 Status"}, {"text": "📱 Apps"}],
+        [{"text": "🔍 Audit app"}, {"text": "❓ Help"}],
+    ],
+    "resize_keyboard": True,
+    "one_time_keyboard": False,
+}
+LABEL_CMDS = {"📊 Status": "/status", "📱 Apps": "/apps", "🔍 Audit app": "/audit", "❓ Help": "/help"}
 
 
 async def tg(token: str, method: str, **payload):
@@ -103,6 +114,7 @@ async def handle_update(update: dict) -> None:
                        "If you're the owner, paste this ID into the app's Vault (Telegram user ID) to activate the bot.")
         return  # silently ignore everyone except the owner
 
+    text = LABEL_CMDS.get(text, text)  # quick-action button labels act as commands
     cmd, _, arg = text.partition(" ")
     cmd = cmd.split("@")[0].lower()
 
@@ -116,9 +128,9 @@ async def handle_update(update: dict) -> None:
                 names["resend"] = "Resend (email codes)"
             lines = ["AppSupervisor online.", "Telegram: OK"]
             lines += [f"{'✅' if v['ok'] else '❌'} {names[k]}: {'OK' if v['ok'] else 'FAIL'} ({v['detail']})" for k, v in res.items()]
-            await send(token, chat_id, "\n".join(lines) + "\n\n" + HELP)
+            await send(token, chat_id, "\n".join(lines) + "\n\n" + HELP, markup=KEYBOARD)
         elif cmd == "/help":
-            await send(token, chat_id, HELP)
+            await send(token, chat_id, HELP, markup=KEYBOARD)
         elif cmd == "/apps":
             projects = await db.list_projects()
             act = s.get("active_project_id")
@@ -144,7 +156,7 @@ async def handle_update(update: dict) -> None:
                 await db.update("projects", {"id": p["id"]}, {"last_score": res["score"], "last_status": res["status"], "last_audit": res})
                 await send(token, chat_id, audit.format_audit(p["name"], res))
         elif cmd.startswith("/"):
-            await send(token, chat_id, HELP)
+            await send(token, chat_id, HELP, markup=KEYBOARD)
         else:
             await typing(token, chat_id)
             out = await agent.run_agent(text, "telegram")

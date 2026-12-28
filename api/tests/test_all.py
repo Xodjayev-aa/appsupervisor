@@ -735,6 +735,17 @@ def test_tg_stranger_start_tells_them_their_id_and_help_and_status_work(w):
     assert "online" in w.tg.texts[-1] and "Resend (email codes): OK" in w.tg.texts[-1]
 
 
+def test_tg_quick_action_keyboard_buttons(w):
+    tg_post(w, tg_update("/start"))
+    kb = w.tg.sent[-1].get("reply_markup", {})
+    labels = [b["text"] for row in kb.get("keyboard", []) for b in row]
+    assert labels == ["📊 Status", "📱 Apps", "🔍 Audit app", "❓ Help"]
+    tg_post(w, tg_update("📱 Apps"))
+    assert "No apps tracked" in w.tg.texts[-1] and w.llm.requests == []  # button acts as /apps, not free text
+    tg_post(w, tg_update("❓ Help"))
+    assert "/start /apps /repo <name> /audit" in w.tg.texts[-1]
+
+
 def test_tg_plain_text_runs_agent_and_shares_history(w):
     add_project(w)
     w.llm.steps = [final("All good")]

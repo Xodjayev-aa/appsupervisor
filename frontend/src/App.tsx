@@ -19,6 +19,23 @@ export default function App() {
 
   useEffect(() => { const h = () => setAuthed(false); window.addEventListener('unauthorized', h); return () => window.removeEventListener('unauthorized', h) }, [])
 
+  // PWA install prompt (Android/Chrome): offer "Install" instead of hunting the browser menu.
+  const [installEvt, setInstallEvt] = useState<any>(null)
+  const [installDismissed, setInstallDismissed] = useState(false)
+  useEffect(() => {
+    const onPrompt = (e: any) => { e.preventDefault(); setInstallEvt(e) }
+    const onInstalled = () => setInstallEvt(null)
+    window.addEventListener('beforeinstallprompt', onPrompt)
+    window.addEventListener('appinstalled', onInstalled)
+    return () => { window.removeEventListener('beforeinstallprompt', onPrompt); window.removeEventListener('appinstalled', onInstalled) }
+  }, [])
+  const installApp = async () => {
+    if (!installEvt) return
+    installEvt.prompt()
+    await installEvt.userChoice
+    setInstallEvt(null)
+  }
+
   const refresh = useCallback(async () => {
     try {
       const [s, h] = await Promise.all([api.state(), api.history()])
@@ -63,6 +80,13 @@ export default function App() {
           <button key={t} onClick={() => setTab(t)} aria-pressed={tab === t} aria-label={`Show ${t}`} className={`border-t-2 py-3 capitalize transition ${tab === t ? 'border-emerald-500 text-emerald-300' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}>{t}</button>
         ))}
       </nav>
+      {installEvt && !installDismissed && (
+        <div className="fixed inset-x-3 bottom-20 z-40 flex items-center gap-3 rounded-2xl border border-zinc-700 bg-zinc-900/95 p-3 shadow-2xl shadow-black/50 backdrop-blur md:bottom-4 md:left-auto md:right-4 md:w-80" role="region" aria-label="Install app">
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-zinc-300">Install AppSupervisor on this device for one-tap access from your home screen.</p>
+          <button className="btn-primary shrink-0" onClick={installApp}>Install</button>
+          <button className="shrink-0 px-1 text-xs text-zinc-500 hover:text-zinc-300" onClick={() => setInstallDismissed(true)} aria-label="Dismiss install prompt">✕</button>
+        </div>
+      )}
       {vault && <VaultModal onClose={() => setVault(false)} />}
     </div>
   )
