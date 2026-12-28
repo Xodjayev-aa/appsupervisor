@@ -10,8 +10,18 @@ import uptime_tools as ut
 import supervisor_audit as audit
 from connections import DEFAULT_BASE
 
-PLANNER_DEFAULT = "llama-3.3-70b-versatile"
-CODER_DEFAULT = "qwen/qwen3-32b"   # Groq retired qwen-2.5-coder-32b; override in the Vault if you like
+PLANNER_DEFAULT = "openai/gpt-oss-120b"   # Groq retired llama-3.3-70b-versatile (2026-08-16, free/dev tiers); this is Groq's recommended replacement
+CODER_DEFAULT = "openai/gpt-oss-120b"     # Groq retired qwen/qwen3-32b (2026-07-17); same recommended replacement. Override in the Vault if you like
+# Model IDs Groq has shut down for free/developer tiers. If a Vault setting still names one
+# of these, fall back to the current default instead of sending a guaranteed-404 request.
+_RETIRED_MODELS = {
+    "llama-3.3-70b-versatile", "llama-3.1-8b-instant", "qwen/qwen3-32b",
+    "qwen/qwen3.6-27b", "meta-llama/llama-4-scout-17b-16e-instruct",
+}
+
+
+def _resolve_model(configured: str | None, default: str) -> str:
+    return default if not configured or configured in _RETIRED_MODELS else configured
 MAX_STEPS = 8
 
 SYSTEM = """You are AppSupervisor, a concise DevOps + coding agent. You act through tools; never claim an action \
@@ -123,7 +133,7 @@ async def _generate(ctx: Ctx, path: str, instruction: str, ref: str | None = Non
     except RuntimeError as e:
         if "404" not in str(e):
             raise
-    model = ctx.s.get("coder_model") or CODER_DEFAULT
+    model = _resolve_model(ctx.s.get("coder_model"), CODER_DEFAULT)
     prompt = (f"File: {path}\nCurrent content (empty = new file):\n<<<\n{old}\n>>>\n\nTask: {instruction}\n\n"
               "Return ONLY the complete new file content. No explanations, no markdown fences.")
     msg = await llm(ctx.s, model, [
@@ -235,7 +245,7 @@ async def run_agent(message: str, source: str = "web") -> dict:
     reply = ""
     try:
         for _ in range(MAX_STEPS):
-            m = await llm(s, s.get("planner_model") or PLANNER_DEFAULT, msgs, TOOLS)
+            m = await llm(s, _resolve_model(s.get("planner_model"), PLANNER_DEFAULT), msgs, TOOLS)
             calls = [c for c in (m.get("tool_calls") or []) if isinstance(c, dict) and c.get("function")]
             if not calls:
                 reply = _strip(m.get("content") or "Done.")

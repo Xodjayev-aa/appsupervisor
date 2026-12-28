@@ -7,8 +7,8 @@ interface FieldDef { key: string; label: string; secret?: boolean; placeholder?:
 const FIELDS: FieldDef[] = [
   { key: 'ai_api_key', label: 'AI API key (Groq / OpenAI-compatible)', secret: true, testService: 'ai' },
   { key: 'ai_base_url', label: 'AI base URL', placeholder: 'https://api.groq.com/openai/v1' },
-  { key: 'planner_model', label: 'Planner model', placeholder: 'llama-3.3-70b-versatile' },
-  { key: 'coder_model', label: 'Coder model', placeholder: 'qwen/qwen3-32b' },
+  { key: 'planner_model', label: 'Planner model', placeholder: 'openai/gpt-oss-120b' },
+  { key: 'coder_model', label: 'Coder model', placeholder: 'openai/gpt-oss-120b' },
   { key: 'github_token', label: 'GitHub token (PAT)', secret: true, testService: 'github' },
   { key: 'vercel_token', label: 'Vercel token', secret: true, testService: 'vercel' },
   { key: 'vercel_team_id', label: 'Vercel team ID (optional)' },

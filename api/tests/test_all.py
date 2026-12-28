@@ -23,7 +23,7 @@ TOKEN = "test-access-token"
 OWNER_ID = 4242
 TG_TOKEN = "123456:ABC-test-token"
 GROQ = "https://api.groq.com/openai/v1"
-CODER = "qwen/qwen3-32b"
+CODER = "openai/gpt-oss-120b"
 
 sys.path.insert(0, str(API_DIR))  # mimic what Vercel does: api/index.py is importable, _lib comes from index.py itself
 
@@ -194,7 +194,8 @@ class FakeLLM:
         self.requests.append(body)
         if self.fail_status:
             return httpx.Response(self.fail_status, json={"error": {"message": "rate limited"}})
-        if body["model"] == CODER:
+        # Planner and coder now share the same default model; coder calls are the ones without tools.
+        if body["model"] == CODER and not body.get("tools"):
             return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": self.coder_out}}]})
         step = self.always or self.steps.pop(0)
         return httpx.Response(200, json={"choices": [{"message": step}]})
