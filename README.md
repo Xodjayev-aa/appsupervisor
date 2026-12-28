@@ -62,11 +62,14 @@ legacy plaintext values keep working and are re-encrypted lazily on next read).
 
 ### AI provider presets + Arena Compare
 
-The Vault’s one-click presets fill the base URL + planner/coder models for
-**Groq (Fast Free)**, **Google AI Studio / Gemini (Free)**, and
-**OpenRouter (Free Coding Models)** — then paste that provider’s API key and Save all.
-(Two of the originally suggested Groq IDs, `llama-3.3-70b-versatile` and `qwen/qwen3-32b`,
-were shut down by Groq in 2026; the preset uses the current `openai/gpt-oss-120b`.)
+The Vault’s one-click presets fill the base URL + planner/coder models — then paste that
+provider’s API key and Save all. Groq variants (all free, 131K context, tool-capable):
+**Atlas Deep-120** (`gpt-oss-120b` planner+coder, the deep all-rounder),
+**Forge Coder** (`gpt-oss-120b` planner + `qwen/qwen3.8-27b` coder, coding specialist;
+Qwen is preview), and **Bolt Rapid-20** (`gpt-oss-20b` pair, ~1,000 tok/s for audits/quick
+fixes). Plus **Google AI Studio / Gemini (Free)** and **OpenRouter (Free Coding Models)**.
+(Older Groq IDs `llama-3.3-70b-versatile` / `qwen/qwen3-32b` were shut down in 2026; the
+agent maps any Vault-saved retired IDs back to `gpt-oss-120b` automatically.)
 In chat, the **Arena** toggle sends your prompt to two models at once
 (`POST /api/arena`, planner vs coder by default) and renders both answers side by side —
 **Pick winner** highlights it and saves it as your coder model.

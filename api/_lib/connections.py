@@ -11,10 +11,18 @@ DEFAULT_BASE = "https://api.groq.com/openai/v1"
 # 1-click AI provider presets (Vault). All three speak the OpenAI-compatible API,
 # so switching provider = base URL + the provider's own API key + these model IDs.
 PRESETS = [
-    {"id": "groq", "name": "Groq (Fast Free)", "base_url": "https://api.groq.com/openai/v1",
+    {"id": "groq-atlas", "name": "Atlas Deep-120 · Groq", "base_url": "https://api.groq.com/openai/v1",
      "planner_model": "openai/gpt-oss-120b", "coder_model": "openai/gpt-oss-120b",
-     "note": "gpt-oss-120b is Groq's current free replacement for the retired "
-             "llama-3.3-70b-versatile (planner) and qwen/qwen3-32b (coder)."},
+     "note": "The deep thinker: 120B reasoning + tool calling on both planner and coder, 131K context, "
+             "~500 tok/s. Best all-round agent on Groq free (replaces the retired llama/qwen3-32b)."},
+    {"id": "groq-forge", "name": "Forge Coder · Groq Qwen", "base_url": "https://api.groq.com/openai/v1",
+     "planner_model": "openai/gpt-oss-120b", "coder_model": "qwen/qwen3.8-27b",
+     "note": "120B planner drives the tools; Qwen3.8-27B coder specializes in writing code. "
+             "Qwen is a Groq preview model (may change/disappear — 120B fallback is automatic in Arena)."},
+    {"id": "groq-bolt", "name": "Bolt Rapid-20 · Groq", "base_url": "https://api.groq.com/openai/v1",
+     "planner_model": "openai/gpt-oss-20b", "coder_model": "openai/gpt-oss-20b",
+     "note": "The speedster: 20B at ~1,000 tok/s with tool calling and 131K context. "
+             "Great for audits, triage, and quick fixes; lighter on huge codegen than Atlas."},
     {"id": "gemini", "name": "Google AI Studio / Gemini (Free)",
      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
      "planner_model": "gemini-2.5-flash", "coder_model": "gemini-2.5-pro"},
