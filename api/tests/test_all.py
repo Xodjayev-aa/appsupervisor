@@ -128,6 +128,9 @@ class FakeGitHub:
         files = self.repos[full]
         if rest == "" and m == "GET":
             return httpx.Response(200, json={"default_branch": "main"})
+        if rest == "/commits" and m == "GET":
+            return httpx.Response(200, json=[{"sha": "abc1234full", "html_url": "https://example.test/c/abc1234",
+                                              "commit": {"message": "fix: example change\n\nbody", "author": {"name": "Dev", "date": "2026-01-01T00:00:00Z"}}}])
         if rest.startswith("/git/trees/"):
             return httpx.Response(200, json={"tree": [{"path": p, "type": "blob"} for p in files]})
         if rest.startswith("/git/ref/heads/"):
@@ -381,7 +384,8 @@ def test_invite_without_email_provider_returns_code_to_owner_only(w):
     assert w.client.post("/api/auth/verify", json={"email": "person@example.com", "code": code}).status_code == 200
     n = len(w.sb.t["access_users"])
     r = w.client.post("/api/auth/request-code", json={"email": "unknown@example.com"})
-    assert r.status_code == 200 and r.json()["ok"] is True and len(w.sb.t["access_users"]) == n  # no enumeration, nothing created
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert len(w.sb.t["access_users"]) == n + 1  # no invite list: any email gets a code (row created)
 
 
 def test_request_code_allows_owner_email_without_invite(w):
@@ -853,6 +857,41 @@ def test_tg_error_message_is_short_and_safe(w):
     w.mock.route(host="sb.test").mock(side_effect=lambda r: httpx.Response(500, text="E" * 10000))
     r = tg_post(w, tg_update("/apps"))
     assert r.status_code == 200 and r.json() == {"ok": False} and w.tg.sent == []  # settings read itself failed -> nothing to reply with, still 200
+
+
+def test_request_code_any_email_without_invite(w):
+    sent = []
+
+    def resend_handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "em_7"})
+
+    w.mock.post("https://api.resend.com/emails").mock(side_effect=resend_handler)
+    r = w.client.post("/api/auth/request-code", json={"email": "stranger@example.com"})
+    assert r.status_code == 200 and sent and sent[0]["to"] == ["stranger@example.com"]
+    code = re.search(r"\b(\d{6})\b", sent[0]["text"]).group(1)
+    v = w.client.post("/api/auth/verify", json={"email": "stranger@example.com", "code": code})
+    assert v.status_code == 200 and v.json()["role"] == "user"
+    # ...but a revoked email stays blocked
+    w.client.delete("/api/access/invites/stranger@example.com", headers=w.auth)
+    sent.clear()
+    w.client.post("/api/auth/request-code", json={"email": "stranger@example.com"})
+    assert sent == []
+
+
+def test_agent_search_code_recent_commits_and_fed_context(w):
+    add_project(w)
+    w.gh.add_repo("octo/demo", {"a.py": "x = needle\n", "main.py": "print(1)\n"})
+    w.llm.steps = [tool_step(tc("search_code", '{"pattern":"needle"}'), tc("recent_commits", "{}", id="c2")),
+                   final("Found needle in a.py.")]
+    r = chat(w, "find needle and show recent commits")
+    assert r.json()["reply"] == "Found needle in a.py."
+    tool_msgs = [m for m in w.llm.requests[1]["messages"] if m["role"] == "tool"]
+    assert any("a.py:1" in m["content"] for m in tool_msgs)
+    assert any("fix: example" in m["content"] for m in tool_msgs)
+    # run_agent feeds the planner repo tree + integration context up front (secret-free)
+    sys_content = w.llm.requests[0]["messages"][0]["content"]
+    assert "main.py" in sys_content and "Configured integrations" in sys_content and "ghp_x" not in sys_content
 
 
 # --------------------------------------------------------------------------- 4b. arena + email tool
