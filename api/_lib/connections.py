@@ -10,19 +10,31 @@ DEFAULT_BASE = "https://api.groq.com/openai/v1"
 
 # 1-click AI provider presets (Vault). All three speak the OpenAI-compatible API,
 # so switching provider = base URL + the provider's own API key + these model IDs.
+# Names are honest: "Trained Dev/Coder/Fast" + the model's REAL provider ID, shown
+# in full. We did not train these models — each was trained by its creator lab
+# (OpenAI / Qwen) and is merely hosted free on Groq; the preset just selects it.
 PRESETS = [
-    {"id": "groq-atlas", "name": "Atlas Deep-120 · Groq", "base_url": "https://api.groq.com/openai/v1",
+    {"id": "groq-trained-dev", "name": "Trained Dev · openai/gpt-oss-120b · Groq",
+     "base_url": "https://api.groq.com/openai/v1",
      "planner_model": "openai/gpt-oss-120b", "coder_model": "openai/gpt-oss-120b",
-     "note": "The deep thinker: 120B reasoning + tool calling on both planner and coder, 131K context, "
-             "~500 tok/s. Best all-round agent on Groq free (replaces the retired llama/qwen3-32b)."},
-    {"id": "groq-forge", "name": "Forge Coder · Groq Qwen", "base_url": "https://api.groq.com/openai/v1",
+     "note": "Real model: openai/gpt-oss-120b, trained by OpenAI and hosted free on Groq — "
+             "the trained-for-dev all-rounder: 120B reasoning + tool calling on both planner "
+             "and coder, 131K context, ~500 tok/s. Best all-round agent on Groq free "
+             "(replaces the retired llama/qwen3-32b)."},
+    {"id": "groq-trained-coder", "name": "Trained Coder · qwen/qwen3.8-27b · Groq",
+     "base_url": "https://api.groq.com/openai/v1",
      "planner_model": "openai/gpt-oss-120b", "coder_model": "qwen/qwen3.8-27b",
-     "note": "120B planner drives the tools; Qwen3.8-27B coder specializes in writing code. "
-             "Qwen is a Groq preview model (may change/disappear — 120B fallback is automatic in Arena)."},
-    {"id": "groq-bolt", "name": "Bolt Rapid-20 · Groq", "base_url": "https://api.groq.com/openai/v1",
+     "note": "Real coder model: qwen/qwen3.8-27b, the code-trained Qwen model hosted free "
+             "on Groq (preview — may change/disappear; 120B fallback is automatic in Arena). "
+             "This is the one trained specifically for coding/dev: the openai/gpt-oss-120b "
+             "planner drives the tools, the Qwen coder writes the code."},
+    {"id": "groq-trained-fast", "name": "Trained Fast · openai/gpt-oss-20b · Groq",
+     "base_url": "https://api.groq.com/openai/v1",
      "planner_model": "openai/gpt-oss-20b", "coder_model": "openai/gpt-oss-20b",
-     "note": "The speedster: 20B at ~1,000 tok/s with tool calling and 131K context. "
-             "Great for audits, triage, and quick fixes; lighter on huge codegen than Atlas."},
+     "note": "Real model: openai/gpt-oss-20b, trained by OpenAI and hosted free on Groq — "
+             "the fast trained dev model: 20B at ~1,000 tok/s with tool calling and 131K "
+             "context. Great for audits, triage, and quick fixes; lighter on huge codegen "
+             "than Trained Dev (the 120B)."},
     {"id": "gemini", "name": "Google AI Studio / Gemini (Free)",
      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
      "planner_model": "gemini-2.5-flash", "coder_model": "gemini-2.5-pro"},
