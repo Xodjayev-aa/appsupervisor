@@ -71,7 +71,7 @@ export default function Login({ onDone }: { onDone: () => void }) {
           <h1 className="text-lg font-semibold tracking-tight">Sign in to AppSupervisor</h1>
           <p className="mt-1 text-xs leading-relaxed text-zinc-500">
             {mode === 'owner'
-              ? 'Owner access token (APP_ACCESS_TOKEN).'
+              ? 'Developer access token (APP_ACCESS_TOKEN).'
               : step === 'email'
                 ? "Enter your email and we'll send you a 6-digit login code."
                 : 'Enter the 6-digit code we emailed you to finish signing in.'}
@@ -113,13 +113,13 @@ export default function Login({ onDone }: { onDone: () => void }) {
               </button>
               <p className="text-center text-[11px] leading-relaxed text-zinc-600">
                 {step === 'email'
-                  ? 'Only people the owner has invited can sign in. Need access? Ask the owner to invite your email (Vault → Allowed people).'
+                  ? 'Only people the developer has invited can sign in. Need access? Ask the developer to invite your email (Vault → Allowed people).'
                   : "Didn't get it? Check spam / promotions, correct the email above, or resend a new code."}
               </p>
             </form>
             <div className="mt-5 border-t border-zinc-800 pt-4 text-center">
               <button type="button" className="text-xs text-zinc-500 underline hover:text-zinc-300" onClick={() => switchMode('owner')}>
-                I'm the owner — sign in with access token
+                I'm the developer — sign in with access token
               </button>
             </div>
           </>
@@ -127,12 +127,12 @@ export default function Login({ onDone }: { onDone: () => void }) {
           <>
             <form className="mt-4 space-y-3" onSubmit={(e) => { e.preventDefault(); ownerLogin() }}>
               <div>
-                <label htmlFor="owner-token" className="mb-1 block text-xs text-zinc-400">Owner access token</label>
+                <label htmlFor="owner-token" className="mb-1 block text-xs text-zinc-400">Developer access token</label>
                 <input id="owner-token" className="input font-mono" type="password" autoComplete="current-password"
                   placeholder="APP_ACCESS_TOKEN" value={token} onChange={(e) => setLocalToken(e.target.value)} />
               </div>
               <button type="submit" className="btn-primary w-full" disabled={busy || !token.trim()}>
-                {busy ? 'Checking…' : 'Unlock as owner'}
+                {busy ? 'Checking…' : 'Unlock as developer'}
               </button>
             </form>
             <div className="mt-5 border-t border-zinc-800 pt-4 text-center">
