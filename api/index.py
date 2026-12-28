@@ -173,9 +173,12 @@ async def request_code(body: EmailIn, request: Request):
     email = _norm_email(body.email, strict=False)
     if EMAIL_RE.match(email):
         user = await db.get_access_user(email)
-        if user and not user.get("revoked"):
+        s = await db.get_settings()
+        owner_email = (s.get("owner_email") or "").strip().lower()
+        # The owner's own Vault email is always allowed (implicit invite; _issue_code upserts the row).
+        if (user and not user.get("revoked")) or (owner_email and email == owner_email):
             code = await _issue_code(email)
-            await _send_code(email, code, await db.get_settings(), request)
+            await _send_code(email, code, s, request)
     return {"ok": True, "message": "If this email is allowed to use AppSupervisor, a fresh code is on its way."}
 
 

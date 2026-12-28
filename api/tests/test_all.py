@@ -384,6 +384,24 @@ def test_invite_without_email_provider_returns_code_to_owner_only(w):
     assert r.status_code == 200 and r.json()["ok"] is True and len(w.sb.t["access_users"]) == n  # no enumeration, nothing created
 
 
+def test_request_code_allows_owner_email_without_invite(w):
+    sent = []
+
+    def resend_handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "em_1"})
+
+    w.mock.post("https://api.resend.com/emails").mock(side_effect=resend_handler)
+    w.sb.put(owner_email="Boss@Example.com ")
+    r = w.client.post("/api/auth/request-code", json={"email": "boss@example.com"})
+    assert r.status_code == 200 and r.json()["ok"] is True
+    assert [u["email"] for u in w.sb.t["access_users"]] == ["boss@example.com"]  # implicitly invited + row created
+    assert sent and sent[0]["to"] == ["boss@example.com"]
+    code = re.search(r"\b(\d{6})\b", sent[0]["text"]).group(1)
+    v = w.client.post("/api/auth/verify", json={"email": "boss@example.com", "code": code})
+    assert v.status_code == 200 and v.json()["role"] == "user"
+
+
 def test_retired_model_names_fall_back_to_defaults():
     import agent
     assert agent._resolve_model("llama-3.3-70b-versatile", agent.PLANNER_DEFAULT) == agent.PLANNER_DEFAULT
