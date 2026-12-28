@@ -1,0 +1,114 @@
+"""Stateless Telegram webhook handler. Owner-locked. Shares state with the web app via Supabase."""
+import httpx
+import db
+import agent
+import connections
+import supervisor_audit as audit
+
+CHUNK = 4000        # Telegram hard limit is 4096 chars per message
+MAX_TOTAL = 12000   # never spam more than 3 messages for one reply
+HELP = "Commands: /start /apps /repo <name> /audit. Or just type what you want done."
+
+
+async def tg(token: str, method: str, **payload):
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.post(f"https://api.telegram.org/bot{token}/{method}", json=payload)
+    return r.json()
+
+
+async def send(token: str, chat_id: int | str, text: str, markup: dict | None = None):
+    text = text if len(text) <= MAX_TOTAL else text[:MAX_TOTAL] + "\n...[truncated]"
+    chunks = [text[i:i + CHUNK] for i in range(0, len(text), CHUNK)] or ["(empty)"]
+    for i, ch in enumerate(chunks):
+        p = {"chat_id": chat_id, "text": ch, "disable_web_page_preview": True}
+        if markup and i == len(chunks) - 1:
+            p["reply_markup"] = markup
+        await tg(token, "sendMessage", **p)
+
+
+async def notify_owner(s: dict, text: str):
+    if s.get("telegram_bot_token") and s.get("telegram_user_id"):
+        await send(s["telegram_bot_token"], s["telegram_user_id"], text)
+
+
+def _score_line(p: dict) -> str:
+    sc = p.get("last_score")
+    return f"{sc}/100 {p.get('last_status')}" if sc is not None else "not audited"
+
+
+async def handle_update(update: dict) -> None:
+    s = await db.get_settings()
+    token, owner = s.get("telegram_bot_token"), str(s.get("telegram_user_id", ""))
+    if not token or not owner:
+        return
+
+    cb = update.get("callback_query")
+    if cb:
+        chat_id = str((cb.get("from") or {}).get("id", ""))
+        if chat_id != owner:
+            return
+        await tg(token, "answerCallbackQuery", callback_query_id=cb["id"])
+        if cb.get("data") == "fix:cancel":
+            await db.set_setting("pending_fix", None)
+            await send(token, chat_id, "Proposed fix discarded.")
+        elif cb.get("data") == "fix:apply":
+            try:
+                res = await agent.apply_pending_fix(s)
+                await send(token, chat_id, res["message"])
+            except Exception as e:
+                await send(token, chat_id, f"Fix failed: {e}")
+        return
+
+    msg = update.get("message")
+    if not isinstance(msg, dict) or not msg.get("text"):
+        return
+    chat_id = str(msg["chat"]["id"])
+    if chat_id != owner or str((msg.get("from") or {}).get("id", "")) != owner:
+        return  # silently ignore everyone except the owner
+    text = msg["text"].strip()
+    cmd, _, arg = text.partition(" ")
+    cmd = cmd.split("@")[0].lower()
+
+    try:
+        if cmd == "/start":
+            res = await connections.check_all(s)
+            tg_ok = "OK"
+            lines = ["AppSupervisor online.", f"Telegram: {tg_ok}"]
+            names = {"ai": "AI provider", "github": "GitHub", "vercel": "Vercel", "supabase": "Supabase", "uptime": "UptimeRobot"}
+            lines += [f"{names[k]}: {'OK' if v['ok'] else 'FAIL'} ({v['detail']})" for k, v in res.items()]
+            await send(token, chat_id, "\n".join(lines) + "\n\n" + HELP)
+        elif cmd == "/apps":
+            projects = await db.list_projects()
+            act = s.get("active_project_id")
+            if not projects:
+                await send(token, chat_id, "No apps tracked yet. Ask me to create a repo.")
+            else:
+                await send(token, chat_id, "\n".join(
+                    f"{'>' if p['id'] == act else '-'} {p['name']}: {_score_line(p)}" for p in projects))
+        elif cmd == "/repo":
+            p = await db.find_project(arg) if arg else None
+            if not p:
+                await send(token, chat_id, "Usage: /repo <name>. No tracked app matches.")
+            else:
+                await db.set_setting("active_project_id", p["id"])
+                await send(token, chat_id, f"Active repo: {p['name']} ({p.get('github_repo')}). Synced to the web app.")
+        elif cmd == "/audit":
+            p = await db.active_project(s)
+            if not p:
+                await send(token, chat_id, "No active app. Use /repo <name>.")
+            else:
+                res = await audit.run_audit(s.get("github_token"), p.get("github_repo"), p.get("live_url"))
+                await db.update("projects", {"id": p["id"]}, {"last_score": res["score"], "last_status": res["status"], "last_audit": res})
+                await send(token, chat_id, audit.format_audit(p["name"], res))
+        elif cmd.startswith("/"):
+            await send(token, chat_id, HELP)
+        else:
+            out = await agent.run_agent(text, "telegram")
+            reply = out["reply"]
+            for d in out["diffs"] + out["pending_diffs"]:
+                reply += f"\n\n{d['path']}\n{d['diff'][:1200]}"
+            markup = {"inline_keyboard": [[{"text": "Apply fix (commit)", "callback_data": "fix:apply"},
+                                                  {"text": "Cancel", "callback_data": "fix:cancel"}]]} if out["pending_fix"] else None
+            await send(token, chat_id, reply, markup)
+    except Exception as e:
+        await send(token, chat_id, f"Error: {str(e)[:500]}")

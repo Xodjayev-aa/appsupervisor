@@ -1,0 +1,53 @@
+"""Connectivity checks for every integration (used by /start and the Vault 'Test' buttons)."""
+import asyncio
+import httpx
+import db
+import github_tools as gt
+import vercel_tools as vt
+import uptime_tools as ut
+
+DEFAULT_BASE = "https://api.groq.com/openai/v1"
+
+
+async def test_service(name: str, s: dict) -> dict:
+    try:
+        if name == "ai":
+            base = (s.get("ai_base_url") or DEFAULT_BASE).rstrip("/")
+            if not s.get("ai_api_key"):
+                raise RuntimeError("not configured")
+            async with httpx.AsyncClient(timeout=15) as c:
+                r = await c.get(base + "/models", headers={"Authorization": f"Bearer {s['ai_api_key']}"})
+            if r.status_code >= 400:
+                raise RuntimeError(f"HTTP {r.status_code}")
+            return {"ok": True, "detail": f"{len(r.json().get('data', []))} models"}
+        if name == "github":
+            u = await gt.whoami(s.get("github_token", ""))
+            return {"ok": True, "detail": f"@{u['login']}"}
+        if name == "vercel":
+            u = await vt.whoami(s.get("vercel_token", ""), s.get("vercel_team_id"))
+            return {"ok": True, "detail": (u.get("user") or {}).get("username", "ok")}
+        if name == "supabase":
+            await db.select("settings", limit="1")
+            return {"ok": True, "detail": "read ok"}
+        if name == "uptime":
+            a = await ut.account(s.get("uptime_api_key", ""))
+            return {"ok": True, "detail": f"{a.get('up_monitors', 0)} up / {a.get('down_monitors', 0)} down"}
+        if name == "telegram":
+            tok = s.get("telegram_bot_token")
+            if not tok:
+                raise RuntimeError("not configured")
+            async with httpx.AsyncClient(timeout=15) as c:
+                r = await c.get(f"https://api.telegram.org/bot{tok}/getMe")
+            j = r.json()
+            if not j.get("ok"):
+                raise RuntimeError(j.get("description", "bad token"))
+            return {"ok": True, "detail": "@" + j["result"]["username"]}
+        raise RuntimeError("unknown service")
+    except Exception as e:
+        return {"ok": False, "detail": str(e)[:140]}
+
+
+async def check_all(s: dict) -> dict:
+    names = ["ai", "github", "vercel", "supabase", "uptime"]
+    res = await asyncio.gather(*[test_service(n, s) for n in names])
+    return dict(zip(names, res))

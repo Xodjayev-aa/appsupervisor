@@ -1,0 +1,113 @@
+# AppSupervisor
+
+A personal AI DevOps supervisor: a web chat + Telegram bot backed by Supabase, deployed on Vercel.
+It can create GitHub repos, edit/commit code through tools, explain failed Vercel builds and propose
+1-click fixes, run a Health & Security audit (0–100), and forward UptimeRobot alerts. Web and
+Telegram share the same state in Supabase.
+
+Stack: React + Vite + Tailwind (PWA) in `frontend/`, FastAPI in `api/index.py` with helpers in
+`api/_lib/`, Supabase (Postgres via PostgREST) for all state, Vercel for hosting.
+
+> Note on this checkout: the original `appsupervisor.zip` contained more files than were uploaded
+> (`supabase/schema.sql`, `README.md`, several frontend components, Vite/Tailwind/TS configs…).
+> Those missing files were reconstructed from the uploaded backend + tests so the app builds and
+> the test suite passes. See “Reconstructed files” at the bottom.
+
+## 1. Create Supabase (the database)
+
+The app talks to Supabase server-side only, using the `service_role` key. Nothing browser-side
+uses Supabase keys, so no anon key is needed.
+
+1. Go to <https://supabase.com/dashboard> → **New project** (name it e.g. `appsupervisor`, pick a
+   region + strong DB password, wait for it to finish provisioning).
+2. Left sidebar → **SQL Editor** → **New query**. Paste the whole of
+   [`supabase/schema.sql`](supabase/schema.sql) and click **Run**.
+   (Creates `settings`, `projects`, `chat_history`, `tool_logs`; RLS is on with no public
+   policies — only the `service_role` key bypasses it.)
+3. Copy your two values — left sidebar **Settings (gear) → API**:
+   - **Project URL** → this is `SUPABASE_URL`, e.g. `https://abcdefghijklmnopqrst.supabase.co`
+     (just the URL — no trailing `/rest/v1`).
+   - Under **Project API keys**, copy the **`service_role`** key (labelled “secret” in newer
+     dashboards) → this is `SUPABASE_SERVICE_KEY`. Do **not** use the `anon`/`publishable` key.
+
+## 2. Deploy to Vercel
+
+1. Vercel dashboard → **Add New → Project** → import this repo (`Xodjayev-aa/appsupervisor`).
+   Framework preset: **Other**. Build settings come from [`vercel.json`](vercel.json)
+   (`cd frontend && npm install && npm run build`, output `frontend/dist`,
+   function `api/index.py`, max duration 60s) — leave the overrides alone.
+2. Deploy once so Vercel creates the project/domain, then go to
+   **Project → Settings → Environment Variables** and add exactly these 3 variables
+   (Production — tick Preview too if you deploy previews):
+
+   | Key | Value |
+   |---|---|
+   | `SUPABASE_URL` | Your Supabase **Project URL** from step 1.3, e.g. `https://abcdefghijklmnopqrst.supabase.co` |
+   | `SUPABASE_SERVICE_KEY` | Your Supabase **`service_role`** key from step 1.3 (note: Supabase calls it `service_role`, this codebase calls the env var `SUPABASE_SERVICE_KEY`) |
+   | `APP_ACCESS_TOKEN` | A long random password **you invent** — the web-app login token. It also derives the Telegram/Uptime webhook secrets, so make it strong and keep it secret, e.g. `openssl rand -hex 32` |
+
+3. **Redeploy** after adding them (**Deployments → ⋯ → Redeploy**) — already-running functions
+   don’t pick up new env vars. Check `https://<your-domain>/api/health` → `{"ok": true, "db": "up"}`.
+4. Open `https://<your-domain>` and log in with your `APP_ACCESS_TOKEN`.
+
+## 3. Add your other keys in the Vault (BYOK)
+
+Everything else is entered at runtime in the web app’s **Vault** (never in Vercel env vars,
+never in code): Groq/OpenAI-compatible AI key (+ optional base URL/models), GitHub PAT,
+Vercel token (+ team ID), UptimeRobot API key, Telegram bot token + your Telegram user ID.
+Use each field’s **Test** button to verify it. Secrets are write-only in the UI
+(the server only ever returns “set” + last-4 hint).
+
+## 4. Telegram webhook
+
+Easiest (recommended): in the web app open **Vault**, save the bot token + your user ID,
+then in the **Health** panel click **“Set up Telegram webhook”**. That calls Telegram’s
+`setWebhook` for you with the correct URL **and** the derived `secret_token`
+(an HMAC of `APP_ACCESS_TOKEN` that the webhook checks on every update), plus
+`allowed_updates=["message","callback_query"]` and `drop_pending_updates=true`.
+
+Manual equivalent — once your Vercel domain is live, replace `<BOT_TOKEN>` in this
+exact URL (filled in here for the deployed project, whose production domain is
+`appsupervisor.vercel.app`):
+
+```
+https://api.telegram.org/bot<BOT_TOKEN>/setWebhook?url=https://appsupervisor.vercel.app/api/telegram
+```
+
+⚠️ If you call it manually like that (no `secret_token`), the app will reject updates with 401 —
+the webhook requires the `X-Telegram-Bot-Api-Secret-Token` header to match the token derived
+from `APP_ACCESS_TOKEN`. So either use the in-app button above, or add
+`&secret_token=<derived-token>&allowed_updates=["message","callback_query"]&drop_pending_updates=true`
+yourself. Then message your bot `/start` to verify all integrations show OK.
+Only your Telegram user ID is honoured; everyone else is silently ignored.
+
+UptimeRobot alerts work the same way: **Health → “Register Uptime webhook”** registers
+`https://appsupervisor.vercel.app/api/uptime-alert?secret=<derived-token>` as an alert contact.
+
+## Local development / tests
+
+```bash
+# Backend tests (no live internet; all externals are mocked)
+pip install fastapi httpx pytest respx
+pytest api/tests -q
+
+# Frontend
+cd frontend && npm install && npm run build
+
+# Backend locally (frontend/vite.config.ts proxies /api -> 127.0.0.1:8000)
+# cwd = api/ (index.py puts _lib/ on sys.path, exactly like Vercel); set the 3 env vars first:
+cd api && SUPABASE_URL=... SUPABASE_SERVICE_KEY=... APP_ACCESS_TOKEN=... python -m uvicorn index:app --port 8000
+```
+
+## Reconstructed files
+
+Uploaded zip fragments that were missing and have been recreated to match the backend/tests:
+`supabase/schema.sql` (columns inferred from `api/_lib/db.py`), `requirements.txt`
+(`fastapi`, `httpx`), `frontend/src/lib/audit.ts` (WEIGHTS parity with
+`api/_lib/supervisor_audit.py`), `frontend/src/types.ts`, components
+`Login`/`Sidebar`/`Inspector`/`VaultModal`/`DiffViewer`, `main.tsx`, `index.css`
+(`.btn-primary`/`.input`), `tailwind.config.js`, `vite.config.ts` (React + PWA),
+`tsconfig.json`, `vite-env.d.ts`, `frontend/public/icons/icon.svg`, and this README.
+Uploads were placed as: Python helpers → `api/_lib/`, `index.py` → `api/index.py`,
+`test_all.py` → `api/tests/test_all.py`, `App.tsx`/`api.ts`/`Chat.tsx` → `frontend/src/…`,
+`package.json`/`package-lock.json`/`postcss.config.js`/`index.html` → `frontend/`.
