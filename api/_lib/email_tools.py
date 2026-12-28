@@ -8,7 +8,7 @@ import html
 import httpx
 
 RESEND_API = "https://api.resend.com/emails"
-DEFAULT_FROM = "AppSupervisor <onboarding@resend.app>"
+DEFAULT_FROM = "AppSupervisor <onboarding@resend.dev>"
 
 
 async def send_access_code(settings: dict, to: str, code: str, app_url: str = "") -> dict:

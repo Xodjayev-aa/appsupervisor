@@ -15,7 +15,7 @@ const FIELDS: FieldDef[] = [
   { key: 'uptime_api_key', label: 'UptimeRobot API key', secret: true, testService: 'uptime' },
   { key: 'telegram_bot_token', label: 'Telegram bot token', secret: true, testService: 'telegram' },
   { key: 'telegram_user_id', label: 'Telegram user ID (owner)' },
-  { key: 'resend_api_key', label: 'Resend API key (sends login codes by email)', secret: true },
+  { key: 'resend_api_key', label: 'Resend API key (sends login codes by email)', secret: true, testService: 'resend' },
   { key: 'mail_from', label: 'Email “from” address (Resend; verified domain)', placeholder: 'AppSupervisor <hi@yourdomain.com>' },
 ]
 

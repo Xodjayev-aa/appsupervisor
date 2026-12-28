@@ -32,6 +32,15 @@ async def test_service(name: str, s: dict) -> dict:
         if name == "uptime":
             a = await ut.account(s.get("uptime_api_key", ""))
             return {"ok": True, "detail": f"{a.get('up_monitors', 0)} up / {a.get('down_monitors', 0)} down"}
+        if name == "resend":
+            key = s.get("resend_api_key")
+            if not key:
+                raise RuntimeError("not configured")
+            async with httpx.AsyncClient(timeout=15) as c:
+                r = await c.get("https://api.resend.com/domains", headers={"Authorization": f"Bearer {key}"})
+            if r.status_code >= 400:
+                raise RuntimeError(f"HTTP {r.status_code}")
+            return {"ok": True, "detail": f"{len(r.json().get('data', []))} domain(s)"}
         if name == "telegram":
             tok = s.get("telegram_bot_token")
             if not tok:

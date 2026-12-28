@@ -225,7 +225,7 @@ def w(env):
     """World: fake backends + TestClient."""
     sb, gh, tg, llm = FakeSupabase(), FakeGitHub(), FakeTelegram(), FakeLLM()
     sb.put(ai_api_key="gsk_testkey1234567890", github_token="ghp_x", vercel_token="vc_x", uptime_api_key="ur_x",
-           telegram_bot_token=TG_TOKEN, telegram_user_id=str(OWNER_ID))
+           telegram_bot_token=TG_TOKEN, telegram_user_id=str(OWNER_ID), resend_api_key="re_testkey")
     with respx.mock(assert_all_called=False) as mock:
         mock.route(host="sb.test").mock(side_effect=sb.handler)
         mock.route(host="api.github.com").mock(side_effect=gh.handler)
@@ -233,6 +233,7 @@ def w(env):
         mock.route(host="api.groq.com", method="POST", path__regex=r".*/chat/completions").mock(side_effect=llm.handler)
         mock.get("https://api.groq.com/openai/v1/models").mock(return_value=httpx.Response(200, json={"data": [{"id": "m"}]}))
         mock.get("https://api.vercel.com/v2/user").mock(return_value=httpx.Response(200, json={"user": {"username": "vuser"}}))
+        mock.get("https://api.resend.com/domains").mock(return_value=httpx.Response(200, json={"data": [{"name": "example.com"}]}))
         mock.get("https://api.vercel.com/v6/deployments").mock(return_value=httpx.Response(200, json={"deployments": [
             {"uid": "dpl_bad", "url": "x.vercel.app", "state": "ERROR", "target": "production", "created": 1,
              "meta": {"githubCommitMessage": "broke it"}},
@@ -369,7 +370,7 @@ def test_email_code_login_and_owner_only_routes(w):
 
 
 def test_invite_without_email_provider_returns_code_to_owner_only(w):
-    assert all(s["key"] != "resend_api_key" for s in w.sb.t["settings"])  # fixture has no Resend key
+    w.sb.t["settings"] = [s for s in w.sb.t["settings"] if s["key"] != "resend_api_key"]  # simulate no Resend key in Vault
     r = w.client.post("/api/access/invites", headers=w.auth, json={"email": "person@example.com"})
     assert r.status_code == 200 and r.json()["email_sent"] is False  # owner gets the code to forward manually
     code = r.json()["code"]
@@ -449,7 +450,7 @@ def test_vault_never_leaks_secrets_and_updates(w):
 
 
 def test_vault_service_tests(w):
-    for svc in ("ai", "github", "vercel", "supabase", "uptime", "telegram"):
+    for svc in ("ai", "github", "vercel", "supabase", "uptime", "telegram", "resend"):
         r = w.client.post(f"/api/settings/test/{svc}", headers=w.auth).json()
         assert r["ok"], (svc, r)
     assert w.client.post("/api/settings/test/bogus", headers=w.auth).json()["ok"] is False
