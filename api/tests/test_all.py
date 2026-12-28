@@ -352,6 +352,7 @@ def test_email_code_login_and_owner_only_routes(w):
     assert body["email"] == "friend@example.com" and body["email_sent"] is True and body["code"] is None
     assert sent and sent[0]["to"] == ["friend@example.com"] and "access code" in sent[0]["subject"]
     assert "?email=friend%40example.com&step=code" in sent[0]["text"]  # deep link pre-fills the login email
+    assert "user-select:all" in sent[0]["html"] and "Open AppSupervisor &amp; sign in" not in sent[0]["html"]  # copy-friendly code box, no CTA button
     code = re.search(r"\b(\d{6})\b", sent[0]["text"]).group(1)
     row = w.sb.t["access_users"][0]
     assert row["code_hash"] and len(row["code_hash"]) == 64 and code not in row["code_hash"]  # hash only, never plaintext
@@ -486,7 +487,9 @@ def test_vault_secrets_encrypted_at_rest_and_legacy_plaintext_still_works(w):
     assert w.client.post("/api/settings/test/github", headers=w.auth).json()["ok"] is True
     out = w.client.get("/api/settings", headers=w.auth).json()
     assert out["github_token"]["set"] and out["github_token"]["value"] is None and out["github_token"]["hint"].endswith("9999")
-    assert out["_presets"] and {p["id"] for p in out["_presets"]} == {"groq", "gemini", "openrouter"}
+    assert out["_presets"] and {p["id"] for p in out["_presets"]} == {"groq-atlas", "groq-forge", "groq-bolt", "gemini", "openrouter"}
+    groq_presets = [p for p in out["_presets"] if p["base_url"] == "https://api.groq.com/openai/v1"]
+    assert len(groq_presets) == 3 and all(p["planner_model"] and p["coder_model"] for p in groq_presets)
     # Legacy plaintext rows (pre-encryption vaults) keep working and lazily re-encrypt.
     w.sb.put(github_token="ghp_legacyplain")
     assert w.client.post("/api/settings/test/github", headers=w.auth).json()["ok"] is True

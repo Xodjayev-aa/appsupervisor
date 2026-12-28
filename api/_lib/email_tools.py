@@ -42,21 +42,23 @@ async def send_access_code(settings: dict, to: str, code: str, app_url: str = ""
     link = f"{origin}/?email={quote(to, safe='')}&step=code"
     text = (
         f"Your AppSupervisor access code is: {code}\n\n"
-        f"Tap this link to sign in (your email is already filled in):\n{link}\n\n"
-        f"Or open {origin} and enter this code with your email address. "
-        "It expires in 15 minutes. If you did not ask for this code, ignore this email."
+        f"Copy this code and enter it in AppSupervisor with your email address:\n{code}\n\n"
+        f"Or open this link (your email will be pre-filled):\n{link}\n\n"
+        f"It expires in 15 minutes. If you did not ask for this code, ignore this email."
     )
+    # No big CTA button (emails can't run JS clipboard actions): the code sits in a
+    # tap-friendly, select-all box so it's one long-press/triple-click to copy.
     html_body = (
         f"<div style=\"font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#18181b\">"
         f"<h1 style=\"font-size:18px;margin:0 0 4px\">AppSupervisor</h1>"
         f"<p style=\"color:#52525b;font-size:13px;margin:0 0 16px\">Your sign-in access code</p>"
-        f"<p style=\"font-size:14px\">Use this code to sign in:</p>"
-        f"<p style=\"font-size:28px;font-weight:700;letter-spacing:8px;margin:12px 0;color:#18181b\">{html.escape(code)}</p>"
-        f"<p style=\"margin:20px 0\">"
-        f"<a href=\"{html.escape(link, quote=True)}\" style=\"display:inline-block;background:#059669;color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:10px 18px;border-radius:8px\">Open AppSupervisor &amp; sign in</a>"
-        f"</p>"
-        f"<p style=\"color:#52525b;font-size:13px;line-height:1.5\">The link pre-fills your email — just enter the code above. "
-        f"It expires in 15 minutes. If you did not ask for this code, ignore this email.</p>"
+        f"<p style=\"font-size:14px\">Copy this code and enter it in AppSupervisor with your email:</p>"
+        f"<div title=\"Copy this code\" style=\"background:#f4f4f5;border:1px solid #e4e4e7;border-radius:10px;padding:16px;text-align:center;margin:16px 0\">"
+        f"<span style=\"font-size:28px;font-weight:700;letter-spacing:8px;color:#18181b;user-select:all;-webkit-user-select:all\">{html.escape(code)}</span>"
+        f"</div>"
+        f"<p style=\"color:#52525b;font-size:13px;line-height:1.5\">Tip: long-press (phone) or triple-click (desktop) the code to copy it. "
+        f"It expires in 15 minutes. Or open <a href=\"{html.escape(link, quote=True)}\" style=\"color:#059669\">AppSupervisor</a> — "
+        f"your email will be pre-filled and you just paste the code. If you did not ask for this code, ignore this email.</p>"
         f"</div>"
     )
     return await send_email(settings, to, "Your AppSupervisor access code", text, html_body)

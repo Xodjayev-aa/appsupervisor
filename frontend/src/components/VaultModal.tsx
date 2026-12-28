@@ -23,7 +23,9 @@ const FIELDS: FieldDef[] = [
 
 // Mirror of api/_lib/connections.py PRESETS (server sends the canonical list as _presets).
 const FALLBACK_PRESETS: ProviderPreset[] = [
-  { id: 'groq', name: 'Groq (Fast Free)', base_url: 'https://api.groq.com/openai/v1', planner_model: 'openai/gpt-oss-120b', coder_model: 'openai/gpt-oss-120b' },
+  { id: 'groq-atlas', name: 'Atlas Deep-120 · Groq', base_url: 'https://api.groq.com/openai/v1', planner_model: 'openai/gpt-oss-120b', coder_model: 'openai/gpt-oss-120b' },
+  { id: 'groq-forge', name: 'Forge Coder · Groq Qwen', base_url: 'https://api.groq.com/openai/v1', planner_model: 'openai/gpt-oss-120b', coder_model: 'qwen/qwen3.8-27b' },
+  { id: 'groq-bolt', name: 'Bolt Rapid-20 · Groq', base_url: 'https://api.groq.com/openai/v1', planner_model: 'openai/gpt-oss-20b', coder_model: 'openai/gpt-oss-20b' },
   { id: 'gemini', name: 'Google AI Studio / Gemini (Free)', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', planner_model: 'gemini-2.5-flash', coder_model: 'gemini-2.5-pro' },
   { id: 'openrouter', name: 'OpenRouter (Free Coding Models)', base_url: 'https://openrouter.ai/api/v1', planner_model: 'meta-llama/llama-3.3-70b-instruct:free', coder_model: 'qwen/qwen-2.5-coder-32b-instruct:free' },
 ]
