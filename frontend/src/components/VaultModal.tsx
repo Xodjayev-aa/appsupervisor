@@ -16,7 +16,7 @@ const FIELDS: FieldDef[] = [
   { key: 'telegram_bot_token', label: 'Telegram bot token', secret: true, testService: 'telegram' },
   { key: 'telegram_user_id', label: 'Telegram user ID (owner)' },
   { key: 'resend_api_key', label: 'Resend API key (sends login codes by email)', secret: true, testService: 'resend' },
-  { key: 'mail_from', label: 'Email “from” address (Resend; verified domain)', placeholder: 'AppSupervisor <hi@yourdomain.com>' },
+  { key: 'mail_from', label: 'Email “from” address (Resend; verified domain)', placeholder: 'AppSupervisor Login <login@yourdomain.com>' },
 ]
 
 type SettingsResp = Record<string, SettingField | { supabase: boolean }>
@@ -133,8 +133,10 @@ export default function VaultModal({ onClose }: { onClose: () => void }) {
         <section aria-labelledby="allowed-people-heading" className="mt-6 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
           <h3 id="allowed-people-heading" className="text-sm font-semibold">Allowed people</h3>
           <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-            Invite an email and they get a 6-digit login code (15 minutes, 5 tries). With a Resend key above it is emailed
-            automatically; without one, the code is shown to you here so you can send it yourself. Invited users can use the
+            Invite an email and they get a 6-digit login code (15 minutes, 5 tries) in a professional-looking email
+            from the “from” address above. No new account needed — just set that address to your own verified domain
+            (e.g. AppSupervisor Login &lt;login@your-domain.com&gt;). Until a domain is verified, Resend's default sender only
+            delivers to your own inbox, so the code is shown to you here to forward yourself. Invited users can use the
             app/chat, but cannot open this Vault or change keys.
           </p>
           <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); invite() }}>

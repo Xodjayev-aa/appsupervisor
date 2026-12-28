@@ -388,8 +388,15 @@ async def telegram_setup(request: Request):
     if not tok or not s.get("telegram_user_id"):
         raise HTTPException(400, "Set bot token and authorized user id first")
     host = request.headers.get("x-forwarded-host") or request.headers.get("host")
-    return await tgw.tg(tok, "setWebhook", url=f"https://{host}/api/telegram", secret_token=_derive("tg"),
-                        allowed_updates=["message", "callback_query"], drop_pending_updates=True)
+    res = await tgw.tg(tok, "setWebhook", url=f"https://{host}/api/telegram", secret_token=_derive("tg"),
+                       allowed_updates=["message", "callback_query"], drop_pending_updates=True)
+    if res.get("ok"):  # also register the "/" command menu so the commands are discoverable
+        try:
+            cmds = await tgw.register_commands(tok)
+            res = {**res, "commands_registered": bool(cmds.get("ok"))}
+        except Exception:
+            res = {**res, "commands_registered": False}
+    return res
 
 
 @app.post("/api/telegram")

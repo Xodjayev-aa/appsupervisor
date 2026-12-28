@@ -7,7 +7,22 @@ import supervisor_audit as audit
 
 CHUNK = 4000        # Telegram hard limit is 4096 chars per message
 MAX_TOTAL = 12000   # never spam more than 3 messages for one reply
-HELP = "Commands: /start /apps /repo <name> /audit. Or just type what you want done."
+HELP = (
+    "Commands: /start /apps /repo <name> /audit /help\n"
+    "/start — status of all integrations\n"
+    "/apps — list tracked apps and their health scores\n"
+    "/repo <name> — switch the active app\n"
+    "/audit — audit the active app\n"
+    "Or just type what you want done and I'll run the agent on the active app."
+)
+# Registered with Telegram on webhook setup so the "/" menu shows the commands.
+COMMANDS = [
+    {"command": "start", "description": "Status of all integrations"},
+    {"command": "apps", "description": "List tracked apps"},
+    {"command": "repo", "description": "Switch active app: /repo <name>"},
+    {"command": "audit", "description": "Audit the active app"},
+    {"command": "help", "description": "Show bot help"},
+]
 
 
 async def tg(token: str, method: str, **payload):
@@ -24,6 +39,18 @@ async def send(token: str, chat_id: int | str, text: str, markup: dict | None = 
         if markup and i == len(chunks) - 1:
             p["reply_markup"] = markup
         await tg(token, "sendMessage", **p)
+
+
+async def typing(token: str, chat_id: int | str):
+    """Show the 'typing...' indicator while slower work runs. Best-effort only."""
+    try:
+        await tg(token, "sendChatAction", chat_id=chat_id, action="typing")
+    except Exception:
+        pass
+
+
+async def register_commands(token: str) -> dict:
+    return await tg(token, "setMyCommands", commands=COMMANDS)
 
 
 async def notify_owner(s: dict, text: str):
@@ -52,6 +79,7 @@ async def handle_update(update: dict) -> None:
             await db.set_setting("pending_fix", None)
             await send(token, chat_id, "Proposed fix discarded.")
         elif cb.get("data") == "fix:apply":
+            await typing(token, chat_id)
             try:
                 res = await agent.apply_pending_fix(s)
                 await send(token, chat_id, res["message"])
@@ -63,28 +91,42 @@ async def handle_update(update: dict) -> None:
     if not isinstance(msg, dict) or not msg.get("text"):
         return
     chat_id = str(msg["chat"]["id"])
-    if chat_id != owner or str((msg.get("from") or {}).get("id", "")) != owner:
-        return  # silently ignore everyone except the owner
+    from_id = str((msg.get("from") or {}).get("id", ""))
     text = msg["text"].strip()
+    if chat_id != owner or from_id != owner:
+        # A stranger pressing /start in a private chat gets their own Telegram ID back —
+        # handy when the owner needs that ID for the Vault. Everyone else: stay silent.
+        if from_id and from_id != owner and chat_id == from_id and text.lower().split("@")[0].startswith("/start"):
+            await send(token, chat_id,
+                       "This AppSupervisor bot is private.\n"
+                       f"Your Telegram user ID is {from_id}.\n"
+                       "If you're the owner, paste this ID into the app's Vault (Telegram user ID) to activate the bot.")
+        return  # silently ignore everyone except the owner
+
     cmd, _, arg = text.partition(" ")
     cmd = cmd.split("@")[0].lower()
 
     try:
-        if cmd == "/start":
+        if cmd in ("/start", "/status"):
+            await typing(token, chat_id)
             res = await connections.check_all(s)
-            tg_ok = "OK"
-            lines = ["AppSupervisor online.", f"Telegram: {tg_ok}"]
             names = {"ai": "AI provider", "github": "GitHub", "vercel": "Vercel", "supabase": "Supabase", "uptime": "UptimeRobot"}
-            lines += [f"{names[k]}: {'OK' if v['ok'] else 'FAIL'} ({v['detail']})" for k, v in res.items()]
+            if s.get("resend_api_key"):
+                res["resend"] = await connections.test_service("resend", s)
+                names["resend"] = "Resend (email codes)"
+            lines = ["AppSupervisor online.", "Telegram: OK"]
+            lines += [f"{'✅' if v['ok'] else '❌'} {names[k]}: {'OK' if v['ok'] else 'FAIL'} ({v['detail']})" for k, v in res.items()]
             await send(token, chat_id, "\n".join(lines) + "\n\n" + HELP)
+        elif cmd == "/help":
+            await send(token, chat_id, HELP)
         elif cmd == "/apps":
             projects = await db.list_projects()
             act = s.get("active_project_id")
             if not projects:
                 await send(token, chat_id, "No apps tracked yet. Ask me to create a repo.")
             else:
-                await send(token, chat_id, "\n".join(
-                    f"{'>' if p['id'] == act else '-'} {p['name']}: {_score_line(p)}" for p in projects))
+                body = "\n".join(f"{'>' if p['id'] == act else '-'} {p['name']}: {_score_line(p)}" for p in projects)
+                await send(token, chat_id, body + "\n\nSwitch the active app with /repo <name>.")
         elif cmd == "/repo":
             p = await db.find_project(arg) if arg else None
             if not p:
@@ -93,6 +135,7 @@ async def handle_update(update: dict) -> None:
                 await db.set_setting("active_project_id", p["id"])
                 await send(token, chat_id, f"Active repo: {p['name']} ({p.get('github_repo')}). Synced to the web app.")
         elif cmd == "/audit":
+            await typing(token, chat_id)
             p = await db.active_project(s)
             if not p:
                 await send(token, chat_id, "No active app. Use /repo <name>.")
@@ -103,6 +146,7 @@ async def handle_update(update: dict) -> None:
         elif cmd.startswith("/"):
             await send(token, chat_id, HELP)
         else:
+            await typing(token, chat_id)
             out = await agent.run_agent(text, "telegram")
             reply = out["reply"]
             for d in out["diffs"] + out["pending_diffs"]:

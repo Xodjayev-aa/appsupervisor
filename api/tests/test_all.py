@@ -172,6 +172,8 @@ class FakeTelegram:
             return httpx.Response(200, json={"ok": True, "result": {"username": "sup_bot"}})
         elif method == "setWebhook":
             self.hook = body
+        elif method == "setMyCommands":
+            self.commands = body
         return httpx.Response(200, json={"ok": True, "result": {}})
 
     @property
@@ -346,6 +348,7 @@ def test_email_code_login_and_owner_only_routes(w):
     body = r.json()
     assert body["email"] == "friend@example.com" and body["email_sent"] is True and body["code"] is None
     assert sent and sent[0]["to"] == ["friend@example.com"] and "access code" in sent[0]["subject"]
+    assert "?email=friend%40example.com&step=code" in sent[0]["text"]  # deep link pre-fills the login email
     code = re.search(r"\b(\d{6})\b", sent[0]["text"]).group(1)
     row = w.sb.t["access_users"][0]
     assert row["code_hash"] and len(row["code_hash"]) == 64 and code not in row["code_hash"]  # hash only, never plaintext
@@ -405,7 +408,7 @@ def test_telegram_rejects_bad_secret_header(w):
 
 def test_telegram_ignores_unauthorized_user(w):
     add_project(w)
-    for upd in (tg_update("/start", user=999), tg_update("/apps", user=999), tg_update("create repo x", user=999),
+    for upd in (tg_update("/apps", user=999), tg_update("create repo x", user=999),
                 tg_update("/start", user=OWNER_ID, chat=999),                       # owner id but another chat
                 tg_update("/start", user=999, chat=OWNER_ID),                       # spoofed chat, other sender
                 {"update_id": 2, "callback_query": {"id": "c", "from": {"id": 999}, "data": "fix:apply"}}):
@@ -481,9 +484,11 @@ def test_state_empty_instance(w):
 
 def test_telegram_setup_registers_webhook(w):
     r = w.client.post("/api/telegram/setup", headers={**w.auth, "x-forwarded-host": "app.vercel.app"})
-    assert r.json()["ok"]
+    assert r.json()["ok"] and r.json()["commands_registered"] is True
     assert w.tg.hook["url"] == "https://app.vercel.app/api/telegram"
     assert w.tg.hook["secret_token"] == w.index._derive("tg")
+    cmds = [c["command"] for c in w.tg.commands["commands"]]
+    assert cmds == ["start", "apps", "repo", "audit", "help"]
 
 
 # --------------------------------------------------------------------------- 3. agent loop
@@ -719,6 +724,15 @@ def test_tg_audit_active_app(w):
 def test_tg_unknown_slash_command_shows_help(w):
     tg_post(w, tg_update("/wat"))
     assert "/start /apps /repo <name> /audit" in w.tg.texts[-1] and w.llm.requests == []
+
+
+def test_tg_stranger_start_tells_them_their_id_and_help_and_status_work(w):
+    tg_post(w, tg_update("/start", user=999))
+    assert "private" in w.tg.texts[-1] and "999" in w.tg.texts[-1] and "Vault" in w.tg.texts[-1]
+    tg_post(w, tg_update("/help"))
+    assert "/repo <name>" in w.tg.texts[-1]
+    tg_post(w, tg_update("/status"))
+    assert "online" in w.tg.texts[-1] and "Resend (email codes): OK" in w.tg.texts[-1]
 
 
 def test_tg_plain_text_runs_agent_and_shares_history(w):
