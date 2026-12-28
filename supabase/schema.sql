@@ -1,6 +1,6 @@
 -- AppSupervisor schema for Supabase.
 -- Paste this whole file into: Supabase dashboard -> SQL Editor -> New query -> Run.
--- reconstructed from api/_lib/db.py usage (tables: settings, projects, chat_history, tool_logs).
+-- reconstructed from api/_lib/db.py usage (tables: settings, projects, chat_history, tool_logs, access_users).
 -- The app only talks to these tables server-side with the service_role key
 -- (which bypasses RLS), so RLS is enabled with no anon/authenticated policies.
 
@@ -43,6 +43,17 @@ create table if not exists public.tool_logs (
   created_at timestamptz not null default now()
 );
 
+-- People the owner has allowed to log in with an email access code (code stored only as an HMAC hash).
+create table if not exists public.access_users (
+  email text primary key,
+  code_hash text,
+  code_expires_at timestamptz,
+  attempts integer not null default 0,
+  revoked boolean not null default false,
+  created_at timestamptz not null default now(),
+  last_login_at timestamptz
+);
+
 create index if not exists chat_history_project_idx on public.chat_history (project_id);
 create index if not exists tool_logs_project_idx on public.tool_logs (project_id);
 
@@ -50,3 +61,4 @@ alter table public.settings enable row level security;
 alter table public.projects enable row level security;
 alter table public.chat_history enable row level security;
 alter table public.tool_logs enable row level security;
+alter table public.access_users enable row level security;

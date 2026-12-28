@@ -44,7 +44,7 @@ uses Supabase keys, so no anon key is needed.
    |---|---|
    | `SUPABASE_URL` | Your Supabase **Project URL** from step 1.3, e.g. `https://abcdefghijklmnopqrst.supabase.co` |
    | `SUPABASE_SERVICE_KEY` | Your Supabase **`service_role`** key from step 1.3 (note: Supabase calls it `service_role`, this codebase calls the env var `SUPABASE_SERVICE_KEY`) |
-   | `APP_ACCESS_TOKEN` | A long random password **you invent** — the web-app login token. It also derives the Telegram/Uptime webhook secrets, so make it strong and keep it secret, e.g. `openssl rand -hex 32` |
+   | `APP_ACCESS_TOKEN` | A long random password **you invent** — the **owner** login token (invited people use email codes instead, see §3). It also derives the Telegram/Uptime webhook secrets and signs user sessions, so make it strong and keep it secret, e.g. `openssl rand -hex 32` |
 
 3. **Redeploy** after adding them (**Deployments → ⋯ → Redeploy**) — already-running functions
    don’t pick up new env vars. Check `https://<your-domain>/api/health` → `{"ok": true, "db": "up"}`.
@@ -56,7 +56,39 @@ Everything else is entered at runtime in the web app’s **Vault** (never in Ver
 never in code): Groq/OpenAI-compatible AI key (+ optional base URL/models), GitHub PAT,
 Vercel token (+ team ID), UptimeRobot API key, Telegram bot token + your Telegram user ID.
 Use each field’s **Test** button to verify it. Secrets are write-only in the UI
-(the server only ever returns “set” + last-4 hint).
+(the server only ever returns “set” + last-4 hint) and are **encrypted at rest** in
+Supabase (`enc$v1$…`, key derived from `APP_ACCESS_TOKEN` via `api/_lib/crypto.py`;
+legacy plaintext values keep working and are re-encrypted lazily on next read).
+
+### AI provider presets + Arena Compare
+
+The Vault’s one-click presets fill the base URL + planner/coder models for
+**Groq (Fast Free)**, **Google AI Studio / Gemini (Free)**, and
+**OpenRouter (Free Coding Models)** — then paste that provider’s API key and Save all.
+(Two of the originally suggested Groq IDs, `llama-3.3-70b-versatile` and `qwen/qwen3-32b`,
+were shut down by Groq in 2026; the preset uses the current `openai/gpt-oss-120b`.)
+In chat, the **Arena** toggle sends your prompt to two models at once
+(`POST /api/arena`, planner vs coder by default) and renders both answers side by side —
+**Pick winner** highlights it and saves it as your coder model.
+
+The agent also has a `send_email` tool (Resend): ask it to email a deployment/audit
+report or a test code, and it will. Set `resend_from_email` (professional sender, verified
+domain) and `owner_email` in the Vault to also receive critical downtime alerts by email.
+
+### Allowed people (email login codes)
+
+Other people don’t need your owner token. In the Vault’s **Allowed people** section, invite
+their email. They then sign in at **Email code** on the login screen: they enter their email,
+get a 6-digit code (valid 15 minutes, 5 attempts, single-use — only an HMAC hash is stored),
+and receive a 30-day user session. User sessions can use the shared workspace/chat, but the
+Vault, all key/settings endpoints, invite management, webhook setup and project deletion are
+**owner-only** (403). The owner can revoke an email anytime.
+
+Email delivery uses [Resend](https://resend.com) (BYOK): add a Resend API key in the Vault
+(and optionally a verified “from” address in `resend_from_email`/`mail_from`; the default `onboarding@resend.dev`
+sender only delivers to the Resend account owner’s email). **Without** a Resend key configured,
+no email is sent and the Vault shows the code to the owner instead, so the owner can forward
+it manually — inviting still works end-to-end.
 
 ## 4. Telegram webhook
 
@@ -79,10 +111,23 @@ the webhook requires the `X-Telegram-Bot-Api-Secret-Token` header to match the t
 from `APP_ACCESS_TOKEN`. So either use the in-app button above, or add
 `&secret_token=<derived-token>&allowed_updates=["message","callback_query"]&drop_pending_updates=true`
 yourself. Then message your bot `/start` to verify all integrations show OK.
-Only your Telegram user ID is honoured; everyone else is silently ignored.
+Only your Telegram user ID is honoured; everyone else is silently ignored
+(a stranger pressing `/start` only gets their own Telegram ID back, handy for Vault setup).
+
+Bot commands (also registered as Telegram's `/` menu, with quick-action buttons
+shown after `/start`): `/start` `/status` (integration health), `/apps` (tracked apps +
+scores), `/repo <name>` (switch active app), `/audit` (audit the active app), `/help`.
+Anything else you type runs the agent on the active app, and proposed fixes get
+Apply/Cancel buttons right in the chat.
 
 UptimeRobot alerts work the same way: **Health → “Register Uptime webhook”** registers
 `https://appsupervisor.vercel.app/api/uptime-alert?secret=<derived-token>` as an alert contact.
+
+On a **down** alert for a tracked app the bot also self-heals: it emails the owner
+(if `owner_email` is set), runs an audit + agent triage (checks failed Vercel
+deployments, finds the likely root cause), and — if a fix looks safe — generates a
+`propose_fix` patch **without committing**. You get the summary on Telegram with
+Apply/Discard buttons (and a link to the web app) for 1-click approval.
 
 ## Local development / tests
 

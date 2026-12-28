@@ -66,3 +66,41 @@ export interface SettingField {
   value: string | null
   hint: string | null
 }
+
+export interface AccessUser {
+  email: string
+  revoked: boolean
+  created_at?: string | null
+  last_login_at?: string | null
+}
+
+export interface InviteResult {
+  email: string
+  email_sent: boolean
+  code: string | null
+  expires_minutes: number
+  detail?: string
+}
+
+export interface ProviderPreset {
+  id: string
+  name: string
+  base_url: string
+  planner_model: string
+  coder_model: string
+  note?: string
+}
+
+export interface ArenaSide {
+  label: string
+  model: string
+  reply: string
+  ms: number
+  error: string | null
+}
+
+export interface ArenaResult {
+  prompt: string
+  a: ArenaSide
+  b: ArenaSide
+}

@@ -23,7 +23,7 @@ TOKEN = "test-access-token"
 OWNER_ID = 4242
 TG_TOKEN = "123456:ABC-test-token"
 GROQ = "https://api.groq.com/openai/v1"
-CODER = "qwen/qwen3-32b"
+CODER = "openai/gpt-oss-120b"
 
 sys.path.insert(0, str(API_DIR))  # mimic what Vercel does: api/index.py is importable, _lib comes from index.py itself
 
@@ -33,7 +33,7 @@ class FakeSupabase:
     """Tiny PostgREST emulator (eq., in.(), order, limit, upsert, patch, delete)."""
 
     def __init__(self):
-        self.t = {"projects": [], "chat_history": [], "tool_logs": [], "settings": []}
+        self.t = {"projects": [], "chat_history": [], "tool_logs": [], "settings": [], "access_users": []}
         self.seq = 0
         self.down = False
 
@@ -172,6 +172,8 @@ class FakeTelegram:
             return httpx.Response(200, json={"ok": True, "result": {"username": "sup_bot"}})
         elif method == "setWebhook":
             self.hook = body
+        elif method == "setMyCommands":
+            self.commands = body
         return httpx.Response(200, json={"ok": True, "result": {}})
 
     @property
@@ -194,7 +196,8 @@ class FakeLLM:
         self.requests.append(body)
         if self.fail_status:
             return httpx.Response(self.fail_status, json={"error": {"message": "rate limited"}})
-        if body["model"] == CODER:
+        # Planner and coder now share the same default model; coder calls are the ones without tools.
+        if body["model"] == CODER and not body.get("tools"):
             return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": self.coder_out}}]})
         step = self.always or self.steps.pop(0)
         return httpx.Response(200, json={"choices": [{"message": step}]})
@@ -224,7 +227,7 @@ def w(env):
     """World: fake backends + TestClient."""
     sb, gh, tg, llm = FakeSupabase(), FakeGitHub(), FakeTelegram(), FakeLLM()
     sb.put(ai_api_key="gsk_testkey1234567890", github_token="ghp_x", vercel_token="vc_x", uptime_api_key="ur_x",
-           telegram_bot_token=TG_TOKEN, telegram_user_id=str(OWNER_ID))
+           telegram_bot_token=TG_TOKEN, telegram_user_id=str(OWNER_ID), resend_api_key="re_testkey")
     with respx.mock(assert_all_called=False) as mock:
         mock.route(host="sb.test").mock(side_effect=sb.handler)
         mock.route(host="api.github.com").mock(side_effect=gh.handler)
@@ -232,6 +235,7 @@ def w(env):
         mock.route(host="api.groq.com", method="POST", path__regex=r".*/chat/completions").mock(side_effect=llm.handler)
         mock.get("https://api.groq.com/openai/v1/models").mock(return_value=httpx.Response(200, json={"data": [{"id": "m"}]}))
         mock.get("https://api.vercel.com/v2/user").mock(return_value=httpx.Response(200, json={"user": {"username": "vuser"}}))
+        mock.get("https://api.resend.com/domains").mock(return_value=httpx.Response(200, json={"data": [{"name": "example.com"}]}))
         mock.get("https://api.vercel.com/v6/deployments").mock(return_value=httpx.Response(200, json={"deployments": [
             {"uid": "dpl_bad", "url": "x.vercel.app", "state": "ERROR", "target": "production", "created": 1,
              "meta": {"githubCommitMessage": "broke it"}},
@@ -307,7 +311,8 @@ PROTECTED = [("GET", "/api/state"), ("GET", "/api/history"), ("POST", "/api/chat
              ("POST", "/api/audit"), ("POST", "/api/cancel-fix"), ("GET", "/api/deployments"), ("GET", "/api/uptime"), ("GET", "/api/settings"),
              ("PUT", "/api/settings"), ("POST", "/api/settings/test/github"), ("POST", "/api/telegram/setup"),
              ("POST", "/api/projects"), ("PUT", "/api/active/x"), ("DELETE", "/api/projects/x"),
-             ("POST", "/api/uptime/register-webhook")]
+             ("POST", "/api/uptime/register-webhook"), ("POST", "/api/arena"), ("GET", "/api/access/invites"),
+             ("POST", "/api/access/invites"), ("DELETE", "/api/access/invites/x@y.z")]
 
 
 @pytest.mark.parametrize("method,path", PROTECTED)
@@ -318,14 +323,73 @@ def test_protected_routes_reject_bad_auth(w, method, path, hdr):
 
 
 def test_all_api_routes_are_covered_by_auth_test(w):
-    open_routes = {"/api/health", "/api/uptime-alert", "/api/telegram", "/api/openapi.json", "/openapi.json"}
-    paths = {r.path.replace("{pid}", "x").replace("{service}", "github") for r in w.index.app.routes if hasattr(r, "methods")}
+    open_routes = {"/api/health", "/api/uptime-alert", "/api/telegram", "/api/openapi.json", "/openapi.json",
+                   "/api/auth/request-code", "/api/auth/verify"}
+    paths = {r.path.replace("{pid}", "x").replace("{service}", "github").replace("{email}", "x@y.z") for r in w.index.app.routes if hasattr(r, "methods")}
     covered = {p for _, p in PROTECTED}
     assert paths - covered - open_routes == set()
 
 
 def test_valid_token_passes(w):
     assert w.client.get("/api/state", headers=w.auth).status_code == 200
+
+
+def test_email_code_login_and_owner_only_routes(w):
+    sent = []
+
+    def resend_handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "em_1"})
+
+    w.mock.post("https://api.resend.com/emails").mock(side_effect=resend_handler)
+    w.sb.put(resend_api_key="re_test")
+    r = w.client.post("/api/access/invites", headers=w.auth, json={"email": "Friend@Example.com "})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["email"] == "friend@example.com" and body["email_sent"] is True and body["code"] is None
+    assert sent and sent[0]["to"] == ["friend@example.com"] and "access code" in sent[0]["subject"]
+    assert "?email=friend%40example.com&step=code" in sent[0]["text"]  # deep link pre-fills the login email
+    code = re.search(r"\b(\d{6})\b", sent[0]["text"]).group(1)
+    row = w.sb.t["access_users"][0]
+    assert row["code_hash"] and len(row["code_hash"]) == 64 and code not in row["code_hash"]  # hash only, never plaintext
+    bad = "000000" if code != "000000" else "111111"
+    assert w.client.post("/api/auth/verify", json={"email": "friend@example.com", "code": bad}).status_code == 401
+    r = w.client.post("/api/auth/verify", json={"email": "friend@example.com", "code": code})
+    assert r.status_code == 200, r.text
+    uh = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert r.json()["role"] == "user" and r.json()["email"] == "friend@example.com"
+    assert w.client.get("/api/state", headers=uh).status_code == 200                     # normal app access works
+    assert w.client.post("/api/auth/verify", json={"email": "friend@example.com", "code": code}).status_code == 401  # single-use
+    assert w.client.get("/api/settings", headers=uh).status_code == 403                   # ...but no Vault/secrets
+    assert w.client.put("/api/settings", headers=uh, json={"ai_api_key": "hack"}).status_code == 403
+    assert w.client.get("/api/access/invites", headers=uh).status_code == 403
+    assert w.client.post("/api/telegram/setup", headers=uh).status_code == 403
+    assert w.client.get("/api/state", headers={"Authorization": f"Bearer {r.json()['token']}x"}).status_code == 401
+    lst = w.client.get("/api/access/invites", headers=w.auth).json()
+    assert lst[0]["email"] == "friend@example.com" and lst[0]["last_login_at"] and "code_hash" not in lst[0]
+    assert w.client.delete("/api/access/invites/friend@example.com", headers=w.auth).status_code == 200
+    assert w.sb.t["access_users"][0]["revoked"] is True
+    assert w.client.post("/api/auth/request-code", json={"email": "friend@example.com"}).status_code == 200  # revoked: generic ok, no new code
+
+
+def test_invite_without_email_provider_returns_code_to_owner_only(w):
+    w.sb.t["settings"] = [s for s in w.sb.t["settings"] if s["key"] != "resend_api_key"]  # simulate no Resend key in Vault
+    r = w.client.post("/api/access/invites", headers=w.auth, json={"email": "person@example.com"})
+    assert r.status_code == 200 and r.json()["email_sent"] is False  # owner gets the code to forward manually
+    code = r.json()["code"]
+    assert re.fullmatch(r"\d{6}", code)
+    assert w.client.post("/api/auth/verify", json={"email": "person@example.com", "code": code}).status_code == 200
+    n = len(w.sb.t["access_users"])
+    r = w.client.post("/api/auth/request-code", json={"email": "unknown@example.com"})
+    assert r.status_code == 200 and r.json()["ok"] is True and len(w.sb.t["access_users"]) == n  # no enumeration, nothing created
+
+
+def test_retired_model_names_fall_back_to_defaults():
+    import agent
+    assert agent._resolve_model("llama-3.3-70b-versatile", agent.PLANNER_DEFAULT) == agent.PLANNER_DEFAULT
+    assert agent._resolve_model("qwen/qwen3-32b", agent.CODER_DEFAULT) == agent.CODER_DEFAULT
+    assert agent._resolve_model("openai/gpt-oss-20b", agent.PLANNER_DEFAULT) == "openai/gpt-oss-20b"
+    assert agent._resolve_model(None, agent.PLANNER_DEFAULT) == agent.PLANNER_DEFAULT
 
 
 def test_no_token_configured_locks_everything(w, monkeypatch):
@@ -344,7 +408,7 @@ def test_telegram_rejects_bad_secret_header(w):
 
 def test_telegram_ignores_unauthorized_user(w):
     add_project(w)
-    for upd in (tg_update("/start", user=999), tg_update("/apps", user=999), tg_update("create repo x", user=999),
+    for upd in (tg_update("/apps", user=999), tg_update("create repo x", user=999),
                 tg_update("/start", user=OWNER_ID, chat=999),                       # owner id but another chat
                 tg_update("/start", user=999, chat=OWNER_ID),                       # spoofed chat, other sender
                 {"update_id": 2, "callback_query": {"id": "c", "from": {"id": 999}, "data": "fix:apply"}}):
@@ -384,12 +448,34 @@ def test_vault_never_leaks_secrets_and_updates(w):
     w.client.put("/api/settings", headers=w.auth, json={"github_token": "", "vercel_token": None, "evil": "1",
                                                           "active_project_id": "hacked", "coder_model": " m "})
     s = w.sb.settings()
-    assert s["github_token"] == "ghp_x" and "vercel_token" not in s and "evil" not in s
+    assert s["github_token"].startswith("enc$v1$") and "ghp_x" not in s["github_token"]  # encrypted at rest (lazily migrated)
+    assert w.index.db.crypto.decrypt_value(s["github_token"]) == "ghp_x"  # ...and transparently decryptable
+    assert "vercel_token" not in s and "evil" not in s
     assert "active_project_id" not in s and s["coder_model"] == "m"
 
 
+def test_vault_secrets_encrypted_at_rest_and_legacy_plaintext_still_works(w):
+    # New saves are ciphertext at rest; the plaintext appears nowhere in the stored row.
+    r = w.client.put("/api/settings", headers=w.auth, json={"github_token": "ghp_newsecret9999"})
+    assert r.status_code == 200
+    stored = [row for row in w.sb.t["settings"] if row["key"] == "github_token"][0]["value"]
+    assert stored.startswith("enc$v1$") and "ghp_newsecret9999" not in stored
+    # Transparent decryption: service tests work, and the API still never returns the secret.
+    assert w.client.post("/api/settings/test/github", headers=w.auth).json()["ok"] is True
+    out = w.client.get("/api/settings", headers=w.auth).json()
+    assert out["github_token"]["set"] and out["github_token"]["value"] is None and out["github_token"]["hint"].endswith("9999")
+    assert out["_presets"] and {p["id"] for p in out["_presets"]} == {"groq", "gemini", "openrouter"}
+    # Legacy plaintext rows (pre-encryption vaults) keep working and lazily re-encrypt.
+    w.sb.put(github_token="ghp_legacyplain")
+    assert w.client.post("/api/settings/test/github", headers=w.auth).json()["ok"] is True
+    out = w.client.get("/api/settings", headers=w.auth).json()
+    assert out["github_token"]["hint"].endswith("lain")
+    stored2 = [row for row in w.sb.t["settings"] if row["key"] == "github_token"][0]["value"]
+    assert stored2.startswith("enc$v1$") and "legacyplain" not in stored2
+
+
 def test_vault_service_tests(w):
-    for svc in ("ai", "github", "vercel", "supabase", "uptime", "telegram"):
+    for svc in ("ai", "github", "vercel", "supabase", "uptime", "telegram", "resend"):
         r = w.client.post(f"/api/settings/test/{svc}", headers=w.auth).json()
         assert r["ok"], (svc, r)
     assert w.client.post("/api/settings/test/bogus", headers=w.auth).json()["ok"] is False
@@ -420,9 +506,11 @@ def test_state_empty_instance(w):
 
 def test_telegram_setup_registers_webhook(w):
     r = w.client.post("/api/telegram/setup", headers={**w.auth, "x-forwarded-host": "app.vercel.app"})
-    assert r.json()["ok"]
+    assert r.json()["ok"] and r.json()["commands_registered"] is True
     assert w.tg.hook["url"] == "https://app.vercel.app/api/telegram"
     assert w.tg.hook["secret_token"] == w.index._derive("tg")
+    cmds = [c["command"] for c in w.tg.commands["commands"]]
+    assert cmds == ["start", "apps", "repo", "audit", "help"]
 
 
 # --------------------------------------------------------------------------- 3. agent loop
@@ -660,6 +748,26 @@ def test_tg_unknown_slash_command_shows_help(w):
     assert "/start /apps /repo <name> /audit" in w.tg.texts[-1] and w.llm.requests == []
 
 
+def test_tg_stranger_start_tells_them_their_id_and_help_and_status_work(w):
+    tg_post(w, tg_update("/start", user=999))
+    assert "private" in w.tg.texts[-1] and "999" in w.tg.texts[-1] and "Vault" in w.tg.texts[-1]
+    tg_post(w, tg_update("/help"))
+    assert "/repo <name>" in w.tg.texts[-1]
+    tg_post(w, tg_update("/status"))
+    assert "online" in w.tg.texts[-1] and "Resend (email codes): OK" in w.tg.texts[-1]
+
+
+def test_tg_quick_action_keyboard_buttons(w):
+    tg_post(w, tg_update("/start"))
+    kb = w.tg.sent[-1].get("reply_markup", {})
+    labels = [b["text"] for row in kb.get("keyboard", []) for b in row]
+    assert labels == ["📊 Status", "📱 Apps", "🔍 Audit app", "❓ Help"]
+    tg_post(w, tg_update("📱 Apps"))
+    assert "No apps tracked" in w.tg.texts[-1] and w.llm.requests == []  # button acts as /apps, not free text
+    tg_post(w, tg_update("❓ Help"))
+    assert "/start /apps /repo <name> /audit" in w.tg.texts[-1]
+
+
 def test_tg_plain_text_runs_agent_and_shares_history(w):
     add_project(w)
     w.llm.steps = [final("All good")]
@@ -729,6 +837,37 @@ def test_tg_error_message_is_short_and_safe(w):
     assert r.status_code == 200 and r.json() == {"ok": False} and w.tg.sent == []  # settings read itself failed -> nothing to reply with, still 200
 
 
+# --------------------------------------------------------------------------- 4b. arena + email tool
+def test_arena_endpoint_runs_two_models(w):
+    w.llm.steps = [final("second answer")]
+    r = w.client.post("/api/arena", headers=w.auth, json={"message": "write a haiku"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["a"]["model"] == "openai/gpt-oss-120b" and body["a"]["error"] is None
+    assert body["a"]["reply"] == w.llm.coder_out.strip()  # same default model as the fake's coder branch
+    assert body["b"]["model"] == "openai/gpt-oss-20b" and body["b"]["reply"] == "second answer" and body["b"]["error"] is None
+    assert body["a"]["ms"] >= 0 and body["b"]["ms"] >= 0
+    # explicit models override both defaults
+    r = w.client.post("/api/arena", headers=w.auth, json={"message": "hi", "model_a": "m1", "model_b": "m2"})
+    assert r.status_code == 200  # per-model errors are captured, not raised (fake has no steps left for these)
+
+
+def test_agent_send_email_tool(w):
+    sent = []
+
+    def resend_handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "em_42"})
+
+    w.mock.post("https://api.resend.com/emails").mock(side_effect=resend_handler)
+    w.sb.put(resend_from_email="AppSupervisor <alerts@example.com>")
+    w.llm.steps = [tool_step(tc("send_email", '{"to":"boss@example.com","subject":"Audit summary","body":"All healthy."}')), final("Emailed boss@example.com.")]
+    r = chat(w, "email the audit summary to boss@example.com")
+    assert r.json()["reply"] == "Emailed boss@example.com."
+    assert sent and sent[0]["to"] == ["boss@example.com"] and sent[0]["subject"] == "Audit summary"
+    assert "All healthy." in sent[0]["text"] and sent[0]["from"] == "AppSupervisor <alerts@example.com>"
+
+
 # --------------------------------------------------------------------------- 5. uptime
 def alert(w, qs, method="GET"):
     return w.client.request(method, f"/api/uptime-alert?secret={w.index._derive('uptime')}{qs}")
@@ -736,16 +875,51 @@ def alert(w, qs, method="GET"):
 
 def test_uptime_alert_down_then_up(w):
     p = add_project(w, name="My App", url="https://app.test/", mon="777")
+    w.gh.add_repo("octo/demo", {"README.md": "x", ".gitignore": "x", "vercel.json": "{}", "main.py": "print(1)"})
+    w.mock.get("https://app.test").mock(return_value=httpx.Response(200, text="<html></html>", headers={
+        "strict-transport-security": "1", "x-content-type-options": "1", "x-frame-options": "1", "content-security-policy": "1"}))
+    w.llm.steps = [final("Root cause: bad deploy. No safe automatic patch.")]
     r = alert(w, "&monitorID=777&monitorURL=https://app.test&monitorFriendlyName=My%20App&alertType=1&alertDetails=Connection%20Timeout")
     assert r.status_code == 200
     assert p["last_status"] == "down"
-    row = w.sb.t["chat_history"][-1]
+    row = w.sb.t["chat_history"][0]
     assert row["role"] == "alert" and row["source"] == "uptime" and "My App is DOWN" in row["content"] and row["project_id"] == p["id"]
-    assert w.tg.sent[-1]["chat_id"] == str(OWNER_ID) and "ALERT: My App is DOWN" in w.tg.texts[-1]
+    # basic alert first, then the self-healing triage summary
+    assert w.tg.sent[0]["chat_id"] == str(OWNER_ID) and "ALERT: My App is DOWN" in w.tg.texts[0]
+    assert "Self-healing triage" in w.tg.texts[-1] and "No automatic fix proposed" in w.tg.texts[-1]
     alert(w, "&monitorID=777&monitorFriendlyName=My%20App&alertType=2", method="POST")
     assert p["last_status"] == "healthy" and "is UP" in w.tg.texts[-1]
-    # alert rows appear in the web feed
-    assert [h["role"] for h in w.client.get("/api/history", headers=w.auth).json()] == ["alert", "alert"]
+    # alert + triage rows appear in the web feed
+    assert [h["role"] for h in w.client.get("/api/history", headers=w.auth).json()] == ["alert", "user", "assistant", "alert"]
+
+
+def test_uptime_down_triage_proposes_fix_and_emails_owner(w):
+    sent = []
+
+    def resend_handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "em_9"})
+
+    w.mock.post("https://api.resend.com/emails").mock(side_effect=resend_handler)
+    w.sb.put(owner_email="owner@example.com", resend_from_email="AppSupervisor <alerts@example.com>")
+    p = add_project(w, name="My App", url="https://app.test/", mon="777")
+    w.gh.add_repo("octo/demo", {"a.py": "1\n"})
+    w.mock.get("https://app.test").mock(return_value=httpx.Response(200, text="<html></html>", headers={
+        "strict-transport-security": "1", "x-content-type-options": "1", "x-frame-options": "1", "content-security-policy": "1"}))
+    w.llm.coder_out = "2\n"
+    w.llm.steps = [tool_step(tc("propose_fix", '{"path":"a.py","instruction":"fix the crash","summary":"fix crash"}')),
+                   final("Proposed fix for a.py.")]
+    r = alert(w, "&monitorID=777&monitorURL=https://app.test&monitorFriendlyName=My%20App&alertType=1&alertDetails=HTTP%20503")
+    assert r.status_code == 200
+    assert w.gh.commits == []  # triage proposes, never auto-commits to main
+    assert "pending_fix" in w.sb.settings()
+    tri = w.tg.sent[-1]
+    assert "Self-healing triage" in tri["text"] and "fix is proposed" in tri["text"] and "https://" in tri["text"]
+    kb = tri["reply_markup"]["inline_keyboard"][0]
+    assert [b["callback_data"] for b in kb] == ["fix:apply", "fix:cancel"]
+    # owner emailed twice: basic DOWN alert + triage summary, from the configured professional sender
+    assert len(sent) == 2 and sent[0]["to"] == ["owner@example.com"] and "DOWN" in sent[0]["subject"]
+    assert sent[1]["from"] == "AppSupervisor <alerts@example.com>" and "fix proposed" in sent[1]["subject"]
 
 
 def test_uptime_alert_with_missing_params_and_unmatched_monitor(w):
