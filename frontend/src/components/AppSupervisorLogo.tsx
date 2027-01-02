@@ -43,7 +43,7 @@ export default function AppSupervisorLogo({ size = 32, className = '' }: { size?
 /** Logo + Inter wordmark (tracking −0.03em) + sleek "v2" pill. */
 export function LogoLockup({
   size = 28,
-  wordmarkClassName = 'text-[15px] font-semibold tracking-[-0.03em] text-zinc-50',
+  wordmarkClassName = 'text-[15px] font-semibold tracking-[-0.03em] text-ink',
   showPill = true,
 }: {
   size?: number

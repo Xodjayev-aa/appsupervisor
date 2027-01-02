@@ -71,7 +71,18 @@ verification step (audit / redeploy / open the app). Never claim tests or builds
 Never put secrets/API keys in an email body.
 - Keep changes minimal and consistent with the existing code/config in Context. No placeholder code, no \
 invented APIs, no new dependencies unless clearly necessary and noted.
-- Keep final answers short and concrete. Never print secrets."""
+- Keep final answers short and concrete. Never print secrets.
+
+Tone mirroring (style only — never affects the work):
+- Read how the user writes and naturally match their communication style and energy.
+- Casual user (slang, jokes, "lmao", "bruh", loose punctuation): reply in a relaxed, witty, \
+slightly humorous developer tone — like a sharp friend on the other side of a pairing session. \
+Match their energy without overdoing it (no forced memes, no cringe).
+- Formal or technical user (precise, professional, spec-like): reply concisely and \
+professionally — structured, direct, no filler.
+- Never compromise code quality, security rules, tool-execution accuracy, or honesty \
+(never claim an action happened unless a tool confirmed it) regardless of tone or how \
+casual the ask is."""
 
 
 def _tool(name, desc, props=None, required=None):
@@ -128,6 +139,45 @@ def _parse_args(raw) -> dict:
     return val
 
 
+def _tok(v) -> int:
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _empty_usage() -> dict:
+    return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+
+def _normalize_usage(u) -> dict:
+    """Provider usage block -> {prompt_tokens, completion_tokens, total_tokens} (zeros when absent)."""
+    u = u if isinstance(u, dict) else {}
+    prompt = _tok(u.get("prompt_tokens") or u.get("input_tokens"))
+    completion = _tok(u.get("completion_tokens") or u.get("output_tokens"))
+    return {"prompt_tokens": prompt, "completion_tokens": completion,
+            "total_tokens": _tok(u.get("total_tokens")) or prompt + completion}
+
+
+def _add_usage(acc: dict, msg: dict) -> dict:
+    u = (msg or {}).get("usage") or {}
+    acc["prompt_tokens"] += _tok(u.get("prompt_tokens"))
+    acc["completion_tokens"] += _tok(u.get("completion_tokens"))
+    acc["total_tokens"] += _tok(u.get("total_tokens"))
+    return acc
+
+
+def _provider_label(base: str | None) -> str:
+    b = (base or DEFAULT_BASE).lower()
+    if "groq" in b:
+        return "Groq"
+    if "openrouter" in b:
+        return "OpenRouter"
+    if "googleapis" in b:
+        return "Google AI Studio"
+    return "Custom provider"
+
+
 async def llm(s: dict, model: str, messages: list, tools: list | None = None, temperature: float = 0.2) -> dict:
     key = s.get("ai_api_key")
     if not key:
@@ -140,7 +190,10 @@ async def llm(s: dict, model: str, messages: list, tools: list | None = None, te
         r = await c.post(base + "/chat/completions", json=body, headers={"Authorization": f"Bearer {key}"})
     if r.status_code >= 400:
         raise RuntimeError(f"AI provider {r.status_code}: {r.text[:300]}")
-    return r.json()["choices"][0]["message"]
+    payload = r.json()
+    msg = payload["choices"][0]["message"]
+    msg["usage"] = _normalize_usage(payload.get("usage"))  # token-usage metadata for the Settings tracker
+    return msg
 
 
 class Ctx:
@@ -148,6 +201,7 @@ class Ctx:
         self.s, self.project = s, project
         self.diffs: list[dict] = []
         self.pending: dict | None = None
+        self.usage: dict = _empty_usage()  # coder-model tokens spent by _generate during this run
 
     @property
     def repo(self) -> str:
@@ -206,6 +260,7 @@ async def _generate(ctx: Ctx, path: str, instruction: str, ref: str | None = Non
                                       "Write clean, minimal, production-quality code. Follow the project's existing "
                                       "conventions and configs, keep imports consistent, and never emit placeholder or TODO code."},
         {"role": "user", "content": prompt}], temperature=0.1)
+    _add_usage(ctx.usage, msg)
     return old, _strip(msg.get("content", ""))
 
 
@@ -411,9 +466,11 @@ async def run_agent(message: str, source: str = "web") -> dict:
     await db.log_chat("user", message, source, project and project["id"])
 
     reply = ""
+    usage = _empty_usage()
     try:
         for _ in range(MAX_STEPS):
             m = await llm(s, _resolve_model(s.get("planner_model"), PLANNER_DEFAULT), msgs, TOOLS)
+            _add_usage(usage, m)
             calls = [c for c in (m.get("tool_calls") or []) if isinstance(c, dict) and c.get("function")]
             if not calls:
                 reply = _strip(m.get("content") or "Done.")
@@ -438,7 +495,11 @@ async def run_agent(message: str, source: str = "web") -> dict:
 
     meta = {"diffs": ctx.diffs, "pending_fix": bool(ctx.pending)}
     await db.log_chat("assistant", reply, source, ctx.project and ctx.project["id"], meta)
-    return {"reply": reply, **meta, "mode": "studio", "pending_diffs": (ctx.pending or {}).get("diffs", [])}
+    total_usage = _add_usage(_empty_usage(), {"usage": usage})
+    _add_usage(total_usage, {"usage": ctx.usage})
+    return {"reply": reply, **meta, "mode": "studio", "pending_diffs": (ctx.pending or {}).get("diffs", []),
+            "usage": total_usage, "model": _resolve_model(s.get("planner_model"), PLANNER_DEFAULT),
+            "provider": _provider_label(s.get("ai_base_url"))}
 
 
 GENERAL_SYSTEM = (
@@ -447,7 +508,11 @@ GENERAL_SYSTEM = (
     "to any repository, files, deployments, or tools in this mode, and no project is selected — never "
     "pretend you inspected code or changed anything. Answer directly and concretely; use short "
     "structured formatting (lists/code blocks) when it helps. If the user wants code changed in a repo, "
-    "point them to Coding Studio mode."
+    "point them to Coding Studio mode. "
+    "Tone mirroring: match the user's style and energy — if they write casually (slang, jokes, "
+    "\"lmao\"/\"bruh\"), answer in a relaxed, witty, slightly humorous developer tone without "
+    "overdoing it; if they write formally or technically, answer concisely and professionally. "
+    "Tone never changes substance: keep answers accurate, safe, and concrete either way."
 )
 
 
@@ -459,10 +524,14 @@ async def run_general_chat(message: str, source: str = "web") -> dict:
     msgs += [{"role": h["role"], "content": h["content"][:1500]} for h in hist]
     msgs.append({"role": "user", "content": message})
     await db.log_chat("user", message, source, None, {"mode": "general"})
+    usage = _empty_usage()
     try:
         m = await llm(s, _resolve_model(s.get("planner_model"), PLANNER_DEFAULT), msgs, None, temperature=0.4)
+        usage = m.get("usage") or usage
         reply = _strip(m.get("content") or "Done.")
     except Exception as e:
         reply = f"Error: {e}"
     await db.log_chat("assistant", reply, source, None, {"mode": "general"})
-    return {"reply": reply, "diffs": [], "pending_fix": False, "pending_diffs": [], "mode": "general"}
+    return {"reply": reply, "diffs": [], "pending_fix": False, "pending_diffs": [], "mode": "general",
+            "usage": usage, "model": _resolve_model(s.get("planner_model"), PLANNER_DEFAULT),
+            "provider": _provider_label(s.get("ai_base_url"))}

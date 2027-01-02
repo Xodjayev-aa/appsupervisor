@@ -63,20 +63,20 @@ export default function Login({ onDone, onDemo }: { onDone: () => void; onDemo?:
   const switchMode = (m: Mode) => { setMode(m); setErr(''); setNote('') }
 
   return (
-    <div className="dot-grid relative grid min-h-full place-items-center overflow-hidden bg-[#09090b] p-4">
+    <div className="dot-grid relative grid min-h-full place-items-center overflow-hidden bg-canvas p-4">
       <div className="pointer-events-none absolute -top-40 left-1/2 h-80 w-[560px] -translate-x-1/2 rounded-full bg-emerald-500/10 blur-[100px]" aria-hidden="true" />
-      <main className="animate-pop relative w-full max-w-md overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03] p-7 shadow-pop backdrop-blur-xl">
+      <main className="animate-pop relative w-full max-w-md overflow-hidden rounded-2xl border border-line/[0.08] bg-line/[0.03] p-7 shadow-pop backdrop-blur-xl">
         <div className="pointer-events-none absolute -top-24 left-1/2 h-48 w-72 -translate-x-1/2 rounded-full bg-emerald-400/10 blur-3xl" aria-hidden="true" />
         <div className="relative flex flex-col items-center text-center">
           <AppSupervisorLogo size={54} className="mb-3" />
-          <h1 className="inline-flex items-center gap-2 text-xl font-semibold tracking-[-0.03em] text-zinc-50">
+          <h1 className="inline-flex items-center gap-2 text-xl font-semibold tracking-[-0.03em] text-ink">
             AppSupervisor
             <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-px text-[10px] font-semibold leading-4 text-emerald-300">v2</span>
           </h1>
-          <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">
+          <p className="mt-1.5 text-sm leading-relaxed text-inkfaint">
             Autonomous AI DevOps &amp; Uptime Copilot for Student Builders
           </p>
-          <p className="mt-1 text-xs text-zinc-600" aria-live="polite">
+          <p className="mt-1 text-xs text-inkdim" aria-live="polite">
             {mode === 'owner'
               ? 'Developer access token (APP_ACCESS_TOKEN).'
               : step === 'email'
@@ -116,19 +116,19 @@ export default function Login({ onDone, onDemo }: { onDone: () => void; onDemo?:
               </p>
               <form className="mt-2 space-y-3" onSubmit={(e) => { e.preventDefault(); step === 'email' ? requestCode() : verifyCode() }}>
                 <div>
-                  <label htmlFor="login-email" className="mb-1 block text-xs text-zinc-400">Email address</label>
+                  <label htmlFor="login-email" className="mb-1 block text-xs text-inkfaint">Email address</label>
                   <input id="login-email" className="input" type="email" autoComplete="email" inputMode="email"
                     placeholder="you@example.com" value={email} disabled={step === 'code'} autoFocus={step === 'email'}
                     onChange={(e) => setEmail(e.target.value)} />
                 </div>
                 {step === 'code' && (
                   <div>
-                    <label htmlFor="login-code" className="mb-1 block text-xs text-zinc-400">6-digit code from your email</label>
+                    <label htmlFor="login-code" className="mb-1 block text-xs text-inkfaint">6-digit code from your email</label>
                     <input id="login-code" className="input text-center font-mono text-lg tracking-[0.4em]" type="text"
                       autoComplete="one-time-code" inputMode="numeric" maxLength={6} placeholder="······" value={code}
                       onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} autoFocus />
                     <div className="mt-1.5 flex items-center justify-between text-xs">
-                      <button type="button" className="text-zinc-500 underline transition duration-150 hover:text-zinc-300"
+                      <button type="button" className="text-inkdim underline transition duration-150 hover:text-inksoft"
                         onClick={() => { setStep('email'); setCode(''); setNote('') }}>
                         Use a different email
                       </button>
@@ -142,7 +142,7 @@ export default function Login({ onDone, onDemo }: { onDone: () => void; onDemo?:
                 <button type="submit" className="btn-primary w-full" disabled={busy || (step === 'email' ? !email.trim() : code.length < 6)}>
                   {busy ? 'Working…' : step === 'email' ? 'Email me a login code' : 'Verify & sign in'}
                 </button>
-                <p className="text-center text-[11px] leading-relaxed text-zinc-600">
+                <p className="text-center text-[11px] leading-relaxed text-inkdim">
                   {step === 'email'
                     ? 'Any email works — we’ll send a 6-digit code to the address you enter. No invite needed.'
                     : "Didn't get it? Check spam / promotions, correct the email above, or resend a new code."}
@@ -152,7 +152,7 @@ export default function Login({ onDone, onDemo }: { onDone: () => void; onDemo?:
           ) : (
             <form className="mt-5 space-y-3" onSubmit={(e) => { e.preventDefault(); ownerLogin() }}>
               <div>
-                <label htmlFor="owner-token" className="mb-1 block text-xs text-zinc-400">Developer access token</label>
+                <label htmlFor="owner-token" className="mb-1 block text-xs text-inkfaint">Developer access token</label>
                 <input id="owner-token" className="input font-mono" type="password" autoComplete="current-password"
                   placeholder="APP_ACCESS_TOKEN" value={token} onChange={(e) => setLocalToken(e.target.value)} autoFocus />
               </div>
@@ -163,16 +163,16 @@ export default function Login({ onDone, onDemo }: { onDone: () => void; onDemo?:
           )}
 
           {onDemo && (
-            <div className="mt-6 border-t border-white/[0.07] pt-5">
+            <div className="mt-6 border-t border-line/[0.07] pt-5">
               <button
                 type="button"
-                className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.04] px-4 py-2.5 text-sm font-medium text-zinc-100 backdrop-blur transition duration-150 hover:bg-white/[0.08] active:scale-[0.99]"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-line/[0.08] bg-line/[0.04] px-4 py-2.5 text-sm font-medium text-ink backdrop-blur transition duration-150 hover:bg-line/[0.08] active:scale-[0.99]"
                 onClick={onDemo}
               >
                 <Play size={16} strokeWidth={1.75} aria-hidden="true" />
                 Try Interactive Demo
               </button>
-              <p className="mt-2 text-center text-[11px] leading-relaxed text-zinc-600">
+              <p className="mt-2 text-center text-[11px] leading-relaxed text-inkdim">
                 No API keys needed — simulated repos, a failed Vercel build, and the crash → Telegram fix flow.
               </p>
             </div>

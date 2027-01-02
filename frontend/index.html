@@ -1,9 +1,18 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#09090b" />
+    <script>
+      // Apply the saved appearance before first paint (Settings → Appearance). Default: dark obsidian.
+      try {
+        var t = localStorage.getItem('appsupervisor.theme')
+        document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark'
+      } catch (e) {
+        document.documentElement.dataset.theme = 'dark'
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -14,7 +23,7 @@
     <link rel="apple-touch-icon" href="/icons/icon-192.png" />
     <title>AppSupervisor — AI DevOps Copilot</title>
   </head>
-  <body class="bg-[#09090b] text-zinc-100">
+  <body class="bg-canvas text-ink">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

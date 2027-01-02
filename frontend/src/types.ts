@@ -91,12 +91,27 @@ export interface ProviderPreset {
   note?: string
 }
 
+export interface TokenUsage {
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+}
+
+export interface ChatResult {
+  reply: string
+  pending_fix: boolean
+  usage?: TokenUsage
+  model?: string
+  provider?: string
+}
+
 export interface ArenaSide {
   label: string
   model: string
   reply: string
   ms: number
   error: string | null
+  usage?: TokenUsage
 }
 
 export type WorkspaceMode = 'general' | 'studio'

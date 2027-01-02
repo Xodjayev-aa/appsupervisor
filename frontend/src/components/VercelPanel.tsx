@@ -7,7 +7,7 @@ function stateClasses(state?: string | null) {
   if (state === 'READY') return 'bg-emerald-500/10 text-emerald-300 ring-emerald-500/25'
   if (state === 'ERROR') return 'bg-red-500/10 text-red-300 ring-red-500/25'
   if (state === 'BUILDING' || state === 'QUEUED') return 'bg-amber-500/10 text-amber-300 ring-amber-500/25'
-  return 'bg-white/[0.04] text-zinc-400 ring-white/[0.08]'
+  return 'bg-line/[0.04] text-inkfaint ring-line/[0.08]'
 }
 
 function stateDot(state?: string | null) {
@@ -62,7 +62,7 @@ export default function VercelPanel({ project }: { project?: Project }) {
 
   if (!project) {
     return (
-      <div className="text-xs leading-relaxed text-zinc-500">
+      <div className="text-xs leading-relaxed text-inkdim">
         Pick a repo in Coding Studio to see its deployments here.
       </div>
     )
@@ -74,7 +74,7 @@ export default function VercelPanel({ project }: { project?: Project }) {
   return (
     <div className="space-y-3 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <p className="min-w-0 truncate font-mono text-[11px] text-zinc-500">
+        <p className="min-w-0 truncate font-mono text-[11px] text-inkdim">
           {project.vercel_project || (project.github_repo || '').split('/').pop() || project.name}
         </p>
         <span className="flex shrink-0 items-center gap-2">
@@ -83,32 +83,32 @@ export default function VercelPanel({ project }: { project?: Project }) {
               Preview <ExternalLink size={11} strokeWidth={1.75} aria-hidden="true" />
             </a>
           )}
-          <button type="button" className="inline-flex items-center gap-1 text-[11px] text-zinc-400 transition duration-150 hover:text-zinc-100" disabled={!!busy} onClick={load}>
+          <button type="button" className="inline-flex items-center gap-1 text-[11px] text-inkfaint transition duration-150 hover:text-ink" disabled={!!busy} onClick={load}>
             <RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" /> Refresh
           </button>
         </span>
       </div>
 
-      {deployments === null && <p className="text-xs text-zinc-500">Loading deployments…</p>}
+      {deployments === null && <p className="text-xs text-inkdim">Loading deployments…</p>}
       {deployments !== null && deployments.length === 0 && (
-        <p className="text-xs leading-relaxed text-zinc-500">No deployments found. Add a Vercel token in the Vault, or deploy this repo from Vercel first.</p>
+        <p className="text-xs leading-relaxed text-inkdim">No deployments found. Add a Vercel token in the Vault, or deploy this repo from Vercel first.</p>
       )}
 
       {latest && (
-        <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+        <div className="rounded-xl border border-line/[0.07] bg-line/[0.02] p-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ring-1 ${stateClasses(latest.state)}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${stateDot(latest.state)}`} aria-hidden="true" />
               {latest.state || 'unknown'}
             </span>
-            <span className="min-w-0 truncate font-mono text-[11px] text-zinc-300">{latest.id}</span>
+            <span className="min-w-0 truncate font-mono text-[11px] text-inksoft">{latest.id}</span>
           </div>
           {latest.url && (
             <a className="mt-1.5 block break-words font-mono text-[11px] text-emerald-300 underline decoration-emerald-500/30 underline-offset-2 transition duration-150 hover:text-emerald-200" href={`https://${latest.url}`} target="_blank" rel="noreferrer">
               {latest.url}
             </a>
           )}
-          {latest.commit && <div className="mt-0.5 truncate text-[11px] text-zinc-500">{latest.commit}</div>}
+          {latest.commit && <div className="mt-0.5 truncate text-[11px] text-inkdim">{latest.commit}</div>}
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             <button type="button" className="btn-primary !px-2.5 !py-1.5 text-xs" disabled={!!busy}
               onClick={() => act('redeploy', () => api.vercelRedeploy(project.id, latest.id), 'Redeployed as Production')}>
@@ -136,17 +136,17 @@ export default function VercelPanel({ project }: { project?: Project }) {
 
       {deployments && deployments.length > 1 && (
         <div>
-          <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-zinc-500">Timeline</p>
+          <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-inkdim">Timeline</p>
           <ul className="space-y-1 font-mono text-[11px]">
             {deployments.slice(1, 6).map((d) => (
-              <li key={d.id} className="flex items-center gap-2 rounded-lg border border-white/[0.05] bg-white/[0.015] px-2.5 py-1.5 transition duration-150 hover:bg-white/[0.04]">
+              <li key={d.id} className="flex items-center gap-2 rounded-lg border border-line/[0.05] bg-line/[0.015] px-2.5 py-1.5 transition duration-150 hover:bg-line/[0.04]">
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${stateDot(d.state)}`} aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate text-zinc-400">
+                <span className="min-w-0 flex-1 truncate text-inkfaint">
                   <span className={d.state === 'ERROR' ? 'text-red-300' : d.state === 'READY' ? 'text-emerald-300' : ''}>{d.state || ''}</span> {d.url || d.id}
                 </span>
-                <span className="flex shrink-0 items-center gap-2.5 text-zinc-500">
-                  <button type="button" className="transition duration-150 hover:text-zinc-100" disabled={!!busy} onClick={() => showLogs(d.id)}>logs</button>
-                  <button type="button" className="transition duration-150 hover:text-zinc-100" disabled={!!busy}
+                <span className="flex shrink-0 items-center gap-2.5 text-inkdim">
+                  <button type="button" className="transition duration-150 hover:text-ink" disabled={!!busy} onClick={() => showLogs(d.id)}>logs</button>
+                  <button type="button" className="transition duration-150 hover:text-ink" disabled={!!busy}
                     onClick={() => act(`promote:${d.id}`, () => api.vercelPromote(d.id), `Promoted ${d.id}`)}>promote</button>
                 </span>
               </li>
@@ -158,18 +158,18 @@ export default function VercelPanel({ project }: { project?: Project }) {
       {err && <div role="alert" className="rounded-lg border border-red-500/25 bg-red-500/[0.08] px-2.5 py-1.5 text-xs text-red-200">{err}</div>}
       {note && <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] px-2.5 py-1.5 text-xs text-emerald-200">{note}</div>}
       {logs && (
-        <div className="overflow-hidden rounded-xl border border-white/[0.07] bg-black/50">
+        <div className="overflow-hidden rounded-xl border border-line/[0.07] bg-black/50">
           <button
             type="button"
             onClick={() => setLogs(null)}
             aria-expanded="true"
-            className="flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-[11px] text-zinc-400 transition duration-150 hover:bg-white/[0.04]"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-[11px] text-inkfaint transition duration-150 hover:bg-line/[0.04]"
           >
             <ChevronDown size={13} strokeWidth={1.75} aria-hidden="true" />
             <span className="flex-1 truncate">Logs — {logs.id}</span>
-            <span className="text-zinc-600">hide</span>
+            <span className="text-inkdim">hide</span>
           </button>
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words border-t border-white/[0.07] p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words border-t border-line/[0.07] p-3 font-mono text-[11px] leading-relaxed text-inksoft">
             {logs.text}
           </pre>
         </div>

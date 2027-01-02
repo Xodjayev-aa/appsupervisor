@@ -180,15 +180,15 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
     <div className="flex h-full flex-col md:flex-row" aria-label="AppSupervisor interactive demo">
       {/* Sidebar: sample repos */}
       <div className="hidden h-full w-60 shrink-0 md:block">
-        <div className="flex h-full flex-col border-r border-white/[0.07] bg-[#0c0c0f]">
-          <div className="flex h-[52px] items-center gap-2 border-b border-white/[0.07] px-3">
-            <LogoLockup size={24} wordmarkClassName="truncate text-sm font-semibold tracking-[-0.03em] text-zinc-50" />
+        <div className="flex h-full flex-col border-r border-line/[0.07] bg-panel">
+          <div className="flex h-[52px] items-center gap-2 border-b border-line/[0.07] px-3">
+            <LogoLockup size={24} wordmarkClassName="truncate text-sm font-semibold tracking-[-0.03em] text-ink" />
             <span className="ml-auto rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-px text-[10px] font-semibold uppercase tracking-wide text-cyan-300">
               Demo
             </span>
           </div>
           <div className="flex-1 space-y-1 overflow-y-auto p-2">
-            <p className="px-2 pb-1 text-[11px] leading-relaxed text-zinc-500">
+            <p className="px-2 pb-1 text-[11px] leading-relaxed text-inkdim">
               Sample student repos. Nothing here touches GitHub, Vercel, Supabase, or Telegram.
             </p>
             {projects.map((p) => (
@@ -197,7 +197,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                 type="button"
                 onClick={() => setProjectId(p.id)}
                 aria-current={p.id === projectId ? 'true' : undefined}
-                className={`block w-full rounded-lg px-2.5 py-2 text-left text-sm transition duration-150 ${p.id === projectId ? 'bg-white/[0.06] ring-1 ring-white/[0.07]' : 'hover:bg-white/[0.04]'}`}
+                className={`block w-full rounded-lg px-2.5 py-2 text-left text-sm transition duration-150 ${p.id === projectId ? 'bg-line/[0.06] ring-1 ring-line/[0.07]' : 'hover:bg-line/[0.04]'}`}
               >
                 <span className="flex items-center gap-2">
                   <span className="font-medium">{p.name}</span>
@@ -205,12 +205,12 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                     <span className={`rounded-full px-1.5 py-px text-[10px] font-semibold ring-1 ${scoreClasses(p.last_score)}`}>{p.last_score}</span>
                   )}
                 </span>
-                <span className="block truncate font-mono text-[11px] text-zinc-500">{p.github_repo}</span>
-                <span className="block text-[11px] text-zinc-500">{p.last_status}</span>
+                <span className="block truncate font-mono text-[11px] text-inkdim">{p.github_repo}</span>
+                <span className="block text-[11px] text-inkdim">{p.last_status}</span>
               </button>
             ))}
           </div>
-          <div className="border-t border-white/[0.07] p-2.5">
+          <div className="border-t border-line/[0.07] p-2.5">
             <button
               type="button"
               onClick={onExit}
@@ -225,7 +225,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
 
       {/* Center: mode switcher + chat */}
       <main className="flex min-h-0 flex-1 flex-col">
-        <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-white/[0.07] bg-[#0c0c0f]/80 px-3 backdrop-blur sm:px-4">
+        <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-line/[0.07] bg-panel/80 px-3 backdrop-blur sm:px-4">
           <span className="hidden shrink-0 md:inline-flex">
             <LogoLockup size={26} />
           </span>
@@ -264,7 +264,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
             onClick={onExit}
             aria-label="Exit demo"
             title="Exit demo"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.07] px-2.5 py-2 text-xs text-zinc-400 transition duration-150 hover:bg-white/[0.04] hover:text-zinc-100"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line/[0.07] px-2.5 py-2 text-xs text-inkfaint transition duration-150 hover:bg-line/[0.04] hover:text-ink"
           >
             <LogOut size={14} strokeWidth={1.75} aria-hidden="true" />
             <span className="hidden sm:inline">Exit demo</span>
@@ -272,11 +272,11 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
         </header>
 
         {mode === 'studio' ? (
-          <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.07] bg-[#0c0c0f]/60 px-4 py-2 text-xs">
-            <label className="text-zinc-400" htmlFor="demo-repo">Repo</label>
+          <div className="flex flex-wrap items-center gap-2 border-b border-line/[0.07] bg-panel/60 px-4 py-2 text-xs">
+            <label className="text-inkfaint" htmlFor="demo-repo">Repo</label>
             <select
               id="demo-repo"
-              className="rounded-lg border border-white/[0.07] bg-white/[0.02] px-2 py-1.5 font-mono text-zinc-200 transition duration-150 hover:bg-white/[0.04]"
+              className="rounded-lg border border-line/[0.07] bg-line/[0.02] px-2 py-1.5 font-mono text-inksoft transition duration-150 hover:bg-line/[0.04]"
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
             >
@@ -284,7 +284,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                 <option key={p.id} value={p.id}>{p.github_repo}</option>
               ))}
             </select>
-            <span className="ml-2 text-zinc-400">Automation</span>
+            <span className="ml-2 text-inkfaint">Automation</span>
             <div className="segmented" aria-label="Automation mode" role="group">
               <button
                 type="button"
@@ -303,13 +303,13 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                 Auto-Merge
               </button>
             </div>
-            <span className="text-zinc-600">
+            <span className="text-inkdim">
               {automation === 'pr' ? 'fixes land as a ready-to-merge PR' : 'fixes commit straight to the default branch'}
             </span>
           </div>
         ) : (
-          <div className="border-b border-white/[0.07] bg-[#0c0c0f]/60 px-4 py-2 text-xs text-zinc-500">
-            General Chat — no repo required. Brainstorm, plan, ask anything. Turn on <span className="text-zinc-300">Arena</span> to compare two models side-by-side.
+          <div className="border-b border-line/[0.07] bg-panel/60 px-4 py-2 text-xs text-inkdim">
+            General Chat — no repo required. Brainstorm, plan, ask anything. Turn on <span className="text-inksoft">Arena</span> to compare two models side-by-side.
           </div>
         )}
 
@@ -323,17 +323,17 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                 </div>
               ) : m.role === 'user' ? (
                 <div key={m.id} className="animate-msg flex justify-end">
-                  <div className="max-w-[85%] rounded-[22px] bg-white/[0.06] px-4 py-2.5 ring-1 ring-white/[0.07]">
-                    <div className="whitespace-pre-wrap break-words text-sm leading-6 text-zinc-100">{m.content}</div>
+                  <div className="max-w-[85%] rounded-[22px] bg-line/[0.06] px-4 py-2.5 ring-1 ring-line/[0.07]">
+                    <div className="whitespace-pre-wrap break-words text-sm leading-6 text-ink">{m.content}</div>
                   </div>
                 </div>
               ) : (
                 <div key={m.id} className="animate-msg flex gap-3">
                   <AppSupervisorLogo size={26} className="mt-0.5" />
                   <div className="min-w-0 flex-1">
-                    <div className="whitespace-pre-wrap break-words text-sm leading-6 text-zinc-200">{m.content}</div>
+                    <div className="whitespace-pre-wrap break-words text-sm leading-6 text-inksoft">{m.content}</div>
                     {shownDiffs(m) && <DiffViewer files={shownDiffs(m)!} />}
-                    <div className="mt-2 text-[11px] font-medium uppercase tracking-wide text-zinc-600">
+                    <div className="mt-2 text-[11px] font-medium uppercase tracking-wide text-inkdim">
                       Demo agent · {m.source}
                     </div>
                   </div>
@@ -343,7 +343,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
 
             {arena && (
               <section aria-label="Demo arena compare" className="animate-msg space-y-2">
-                <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Arena compare (demo) — pick a winner in the live app to save it as your coder model</p>
+                <p className="text-xs font-medium uppercase tracking-wide text-inkdim">Arena compare (demo) — pick a winner in the live app to save it as your coder model</p>
                 <div className="grid gap-3 md:grid-cols-2">
                   {(
                     [
@@ -351,8 +351,8 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                       ['B', 'qwen/qwen-2.5-coder-32b-instruct:free', arena.b],
                     ] as const
                   ).map(([label, model, reply]) => (
-                    <div key={label} className="rounded-2xl border border-white/[0.07] bg-[#0c0c0f] p-4 text-sm shadow-sm">
-                      <div className="mb-1.5 font-mono text-xs text-zinc-400">{label} · {model}</div>
+                    <div key={label} className="rounded-2xl border border-line/[0.07] bg-panel p-4 text-sm shadow-sm">
+                      <div className="mb-1.5 font-mono text-xs text-inkfaint">{label} · {model}</div>
                       <div className="whitespace-pre-wrap break-words">{reply}</div>
                     </div>
                   ))}
@@ -377,7 +377,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                   <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.15s' }} />
                   <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.3s' }} />
                 </span>
-                <span className="text-sm text-zinc-500">{arenaMode && mode === 'general' ? 'Running both models…' : mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
+                <span className="text-sm text-inkdim">{arenaMode && mode === 'general' ? 'Running both models…' : mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
               </div>
             )}
             <div ref={end} />
@@ -385,14 +385,14 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
         </div>
 
         <div className="px-3 pb-3 pt-1 sm:px-4 sm:pb-4">
-          <div className="mx-auto flex w-full max-w-3xl flex-wrap items-end gap-2 rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-2 shadow-pop transition duration-150 focus-within:border-emerald-500/30">
+          <div className="mx-auto flex w-full max-w-3xl flex-wrap items-end gap-2 rounded-2xl border border-line/[0.08] bg-panel p-2 shadow-pop transition duration-150 focus-within:border-emerald-500/30">
             <div className="flex w-full gap-1.5 sm:w-auto sm:flex-1">
               {DEMO_EXAMPLES[mode].map((ex) => (
                 <button
                   key={ex}
                   type="button"
                   onClick={() => { setText(ex); inputRef.current?.focus() }}
-                  className="min-w-0 flex-1 truncate rounded-lg border border-zinc-800 bg-zinc-900/60 px-2 py-1 text-left text-[11px] text-zinc-400 transition hover:border-emerald-700 hover:text-zinc-200 sm:flex-none"
+                  className="min-w-0 flex-1 truncate rounded-lg border border-line/[0.07] bg-raise/60 px-2 py-1 text-left text-[11px] text-inkfaint transition hover:border-emerald-700 hover:text-inksoft sm:flex-none"
                   title={ex}
                 >
                   {ex}
@@ -403,7 +403,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
             <textarea
               id="demo-chat-input"
               ref={inputRef}
-              className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-zinc-100 outline-none placeholder:text-zinc-600"
+              className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-ink outline-none placeholder:text-inkdim"
               rows={2}
               placeholder={mode === 'general' ? 'Ask anything — brainstorm, plan, debug…' : `Tell the demo agent what to do in ${active.name}…`}
               value={text}
@@ -416,7 +416,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                 aria-pressed={arenaMode}
                 aria-label="Arena compare mode"
                 onClick={() => setArenaMode(!arenaMode)}
-                className={`mb-0.5 inline-flex shrink-0 items-center gap-1.5 self-center rounded-full border px-2.5 py-1.5 text-xs transition duration-150 ${arenaMode ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-white/[0.07] text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'}`}
+                className={`mb-0.5 inline-flex shrink-0 items-center gap-1.5 self-center rounded-full border px-2.5 py-1.5 text-xs transition duration-150 ${arenaMode ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-line/[0.07] text-inkfaint hover:bg-line/[0.04] hover:text-ink'}`}
               >
                 <Columns2 size={14} strokeWidth={1.75} aria-hidden="true" />
                 Arena
@@ -431,7 +431,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
       </main>
 
       {/* Right panel: Vercel control panel + audit + simulated Telegram */}
-      <div className="max-h-[52dvh] w-full shrink-0 overflow-y-auto border-t border-white/[0.07] bg-[#0c0c0f] md:h-full md:max-h-none md:w-[300px] md:border-l md:border-t-0">
+      <div className="max-h-[52dvh] w-full shrink-0 overflow-y-auto border-t border-line/[0.07] bg-panel md:h-full md:max-h-none md:w-[300px] md:border-l md:border-t-0">
         <div className="space-y-3 p-3 text-sm">
           {mode === 'studio' ? (
             <section className="card space-y-2" aria-label="Demo Vercel control panel">
@@ -439,15 +439,15 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                 <h2 className="font-semibold">Vercel control panel</h2>
                 <span className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-px text-[10px] font-semibold uppercase tracking-wide text-cyan-300">Simulated</span>
               </div>
-              <p className="break-words font-mono text-[11px] text-zinc-500">{active.name} · {active.live_url}</p>
+              <p className="break-words font-mono text-[11px] text-inkdim">{active.name} · {active.live_url}</p>
               <ul className="space-y-1.5 font-mono text-[11px]">
                 {deployments.map((d) => (
-                  <li key={d.id} className="rounded-lg border border-white/[0.05] bg-white/[0.015] px-2.5 py-1.5 transition duration-150 hover:bg-white/[0.04]">
+                  <li key={d.id} className="rounded-lg border border-line/[0.05] bg-line/[0.015] px-2.5 py-1.5 transition duration-150 hover:bg-line/[0.04]">
                     <span className={d.state === 'ERROR' ? 'font-semibold text-red-300' : d.state === 'READY' ? 'font-semibold text-emerald-300' : 'font-semibold text-amber-300'}>
                       {d.state}
                     </span>{' '}
-                    <span className="text-zinc-300">{d.url}</span>
-                    {d.commit && <span className="block truncate text-zinc-500">{d.commit}</span>}
+                    <span className="text-inksoft">{d.url}</span>
+                    {d.commit && <span className="block truncate text-inkdim">{d.commit}</span>}
                   </li>
                 ))}
               </ul>
@@ -472,17 +472,17 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                 </button>
               </div>
               {showLogs && (
-                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-white/[0.07] bg-black/50 p-2.5 font-mono text-[11px] leading-relaxed text-zinc-300">
+                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line/[0.07] bg-black/50 p-2.5 font-mono text-[11px] leading-relaxed text-inksoft">
                   {DEMO_BUILD_LOGS}
                 </pre>
               )}
-              <p className="text-[11px] text-zinc-600">
-                Latest: <span className="font-mono text-zinc-400">{latest?.id} · {latest?.state}</span>. In the live app these buttons call the real Vercel API.
+              <p className="text-[11px] text-inkdim">
+                Latest: <span className="font-mono text-inkfaint">{latest?.id} · {latest?.state}</span>. In the live app these buttons call the real Vercel API.
               </p>
             </section>
           ) : (
-            <section className="card text-xs leading-relaxed text-zinc-400" aria-label="About general chat demo">
-              <h2 className="mb-1 text-sm font-semibold text-zinc-200">General Chat</h2>
+            <section className="card text-xs leading-relaxed text-inkfaint" aria-label="About general chat demo">
+              <h2 className="mb-1 text-sm font-semibold text-inksoft">General Chat</h2>
               No repo, no tools — just a fast assistant ({'gemini-2.5-flash'} in the live presets). Flip to{' '}
               <button type="button" className="text-emerald-400 underline" onClick={() => setMode('studio')}>Coding Studio</button>{' '}
               to load a repo, its file tree, and the Vercel panel.
@@ -500,8 +500,8 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
             {audit ? (
               <div>
                 <div className="text-2xl font-bold text-amber-400">
-                  {DEMO_AUDIT.score}<span className="text-sm font-medium text-zinc-500">/100</span>{' '}
-                  <span className="text-xs capitalize text-zinc-400">{DEMO_AUDIT.status}</span>
+                  {DEMO_AUDIT.score}<span className="text-sm font-medium text-inkdim">/100</span>{' '}
+                  <span className="text-xs capitalize text-inkfaint">{DEMO_AUDIT.status}</span>
                 </div>
                 <ul className="mt-1.5 space-y-1.5 text-xs">
                   {DEMO_AUDIT.findings.map((f) => (
@@ -509,28 +509,28 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                       <span className="mt-px shrink-0 rounded-full bg-red-600/15 px-1.5 py-px text-[10px] font-semibold uppercase text-red-300 ring-1 ring-red-700/50">
                         {f.severity}
                       </span>
-                      <span className="min-w-0 flex-1 text-zinc-300">
-                        {f.message} <span className="text-zinc-500">(-{f.penalty})</span>
+                      <span className="min-w-0 flex-1 text-inksoft">
+                        {f.message} <span className="text-inkdim">(-{f.penalty})</span>
                       </span>
                     </li>
                   ))}
                 </ul>
               </div>
             ) : (
-              <p className="text-xs text-zinc-500">Sample score for {active.name}: {active.last_score}/100 ({active.last_status}). Run the audit to see the simulated findings.</p>
+              <p className="text-xs text-inkdim">Sample score for {active.name}: {active.last_score}/100 ({active.last_status}). Run the audit to see the simulated findings.</p>
             )}
           </section>
 
           {telegram && (
-            <section className="animate-pop rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-3 shadow-pop" aria-label="Simulated Telegram crash alert">
+            <section className="animate-pop rounded-2xl border border-line/[0.08] bg-panel p-3 shadow-pop" aria-label="Simulated Telegram crash alert">
               <div className="mb-2 flex items-center gap-2">
                 <span className="grid h-7 w-7 place-items-center rounded-full bg-sky-600" aria-hidden="true"><Send size={14} strokeWidth={1.75} /></span>
                 <div>
                   <div className="text-xs font-semibold">AppSupervisor bot</div>
-                  <div className="text-[10px] text-zinc-500">Telegram · simulated — no real message sent</div>
+                  <div className="text-[10px] text-inkdim">Telegram · simulated — no real message sent</div>
                 </div>
               </div>
-              <div className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-white/[0.05] px-3 py-2 text-xs leading-relaxed text-zinc-100 ring-1 ring-white/[0.06]">
+              <div className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-line/[0.05] px-3 py-2 text-xs leading-relaxed text-ink ring-1 ring-line/[0.06]">
                 {`Crash report: cosmo-portfolio — Vercel deployment failed
 Deployment: dpl_demo_crash
 
@@ -565,7 +565,7 @@ Error: Cannot find module 'react' …`}
             </section>
           )}
 
-          <section className="card text-xs leading-relaxed text-zinc-500" aria-label="Demo notes">
+          <section className="card text-xs leading-relaxed text-inkdim" aria-label="Demo notes">
             <p>
               Exit anytime with “Exit demo”{/* */}
               {telegram ? ' — the crash card above is what a real deployment.error sends to Telegram instantly.' : ' — then press “Simulate Vercel crash” to see the instant Telegram alert + propose-fix flow.'}
