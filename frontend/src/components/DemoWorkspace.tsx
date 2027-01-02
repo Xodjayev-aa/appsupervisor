@@ -25,6 +25,8 @@ type Tab = 'apps' | 'chat' | 'health'
 
 interface DemoMsg extends ChatMsg {
   diffs?: DiffFile[]
+  /** 'ai' = real model via /api/demo/chat; 'local' = built-in sandbox brain; undefined = demo system message. */
+  via?: 'ai' | 'local'
 }
 
 const QUICK_ACTIONS: Record<WorkspaceMode, string[]> = {
@@ -67,7 +69,9 @@ function NavRow({ icon, label, active, onClick }: { icon: ReactNode; label: stri
 /**
  * 1-click Judge Demo: the exact same Arena-style workspace as the real app
  * (240px sidebar, 52px top bar, hero empty state, floating composer, inspector),
- * driven entirely by local simulated data — no token, no network calls.
+ * with simulated repos/deployments, talking to the public read-only
+ * POST /api/demo/chat sandbox (real Vault model when configured, built-in
+ * demo brain otherwise) — no login, and no real GitHub/Vercel mutations ever.
  */
 export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
   onExit: () => void
@@ -94,10 +98,15 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
   const [auditRun, setAuditRun] = useState(false)
   const [telegram, setTelegram] = useState<null | { applied: boolean }>(null)
   const [redeploying, setRedeploying] = useState(false)
+  // Live-AI status chip: null until the first exchange, then reflects how the last reply was produced.
+  const [aiState, setAiState] = useState<'live' | 'sandbox' | 'limited' | null>(null)
+  const [aiNote, setAiNote] = useState('')
   const end = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [msgs.length, busy])
+  // Desktop nicety: cursor ready in the composer on entry (never pops the mobile keyboard).
+  useEffect(() => { if (window.matchMedia?.('(pointer: fine)').matches) inputRef.current?.focus() }, [])
 
   const push = (m: DemoMsg) => setMsgs((prev) => [...prev, m])
   const isEmpty = msgs.length === 0
@@ -168,16 +177,18 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
     const history = msgs
       .filter((x) => x.role === 'user' || x.role === 'assistant')
       .slice(-8)
-      .map((x) => ({ role: x.role, content: x.content }))
+      .map((x) => ({ role: x.role, content: x.content.slice(0, 1500) }))
     push({ id: `demo-u-${Date.now()}`, role: 'user', source: 'demo', content: m, meta: null })
-    // Local canned sandbox reply — used when the server has no AI key configured
-    // (endpoint fallback=true) or the demo call fails for any other reason.
+    // Local sandbox brain — used when the server has no AI key configured
+    // (endpoint fallback=true), the provider is unreachable, or any call fails.
+    // The demo never dead-ends: every send ends with a useful reply.
     const pushLocal = () => {
       const reply = demoReply(m, mode, active.name)
       push({
         id: `demo-a-${Date.now()}`,
         role: 'assistant',
         source: mode === 'general' ? 'demo-general' : 'demo-agent',
+        via: 'local',
         content: reply.content,
         diffs: reply.diffs,
         meta: reply.diffs ? { diffs: reply.diffs } : null,
@@ -196,32 +207,43 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
           automation_mode: automation,
         })
         if (!res.fallback && res.reply) {
-          recordTokenUsage(res.usage, res.provider || res.model)
+          try { recordTokenUsage(res.usage, res.provider || res.model) } catch { /* stats must never break chat */ }
+          setAiState('live')
+          setAiNote(`Live AI · ${res.provider || 'model'}${res.model ? ` · ${res.model}` : ''}`)
           push({
             id: `demo-ai-${Date.now()}`,
             role: 'assistant',
             source: mode === 'general' ? 'demo-ai' : 'demo-agent',
+            via: 'ai',
             content: res.reply,
             meta: null,
           })
           if (mode === 'studio' && /```diff/.test(res.reply)) setPendingFix(true)
         } else {
+          setAiState('sandbox')
+          setAiNote('Sandbox replies')
           pushLocal()
         }
       } catch (e: any) {
-        if (/rate limit/i.test(e?.message || '')) {
+        if (e?.status === 429 || /rate limit/i.test(e?.message || '')) {
+          setAiState('limited')
+          setAiNote('Demo limit · sandbox replies')
           push({
             id: `demo-limit-${Date.now()}`,
             role: 'alert',
             source: 'demo',
-            content: 'Demo AI rate limit reached (20 requests/hour) — showing the local sandbox reply instead. Try again later.',
+            content: 'Demo AI rate limit reached (20 requests/hour) — switching to the built-in sandbox brain so the demo keeps flowing. Live AI answers again within the hour.',
             meta: null,
           })
+        } else {
+          setAiState('sandbox')
+          setAiNote('Sandbox replies')
         }
         pushLocal()
+      } finally {
+        setBusy(false)
+        inputRef.current?.focus()
       }
-      setBusy(false)
-      inputRef.current?.focus()
     })()
   }
 
@@ -382,6 +404,21 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
           <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
             Demo mode
           </span>
+          {aiState && (
+            <span
+              className={`hidden min-w-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold sm:inline-flex ${
+                aiState === 'live'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : aiState === 'limited'
+                    ? 'border-red-500/30 bg-red-500/10 text-red-300'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+              }`}
+              title={aiState === 'live' ? "The last reply came from the server's real AI model (read-only sandbox — no tools, no secrets)" : 'Replies are coming from the built-in demo brain'}
+            >
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${aiState === 'live' ? 'bg-emerald-400' : aiState === 'limited' ? 'bg-red-400' : 'bg-amber-400'}`} aria-hidden="true" />
+              <span className="max-w-[220px] truncate">{aiNote}</span>
+            </span>
+          )}
           <RepoPicker projects={projects} ghRepos={[]} activeId={projectId} onPick={selectProject} />
           <div className="flex min-w-0 flex-1 items-center justify-center">
             <span className="hidden truncate text-[11px] font-medium uppercase tracking-[0.08em] text-inkdim sm:block">
@@ -459,6 +496,28 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
                   </button>
                 ))}
               </div>
+              <div className="mt-8 grid gap-2 text-left sm:grid-cols-3">
+                {([
+                  ['💬', '1 · Just ask', 'Type anything — "wassup", "why did my build fail?", "audit my repo". The real AI answers when a Vault key is set; otherwise the built-in demo brain replies instantly.'],
+                  ['🚨', '2 · Simulate a crash', 'Fire the red button below (or in the Vercel panel) to simulate a failed production deploy.'],
+                  ['✅', '3 · Apply the fix', 'A Telegram-style alert proposes the exact patch — one click applies it and the deploy "rebuilds" green.'],
+                ] as const).map(([icon, title, body]) => (
+                  <div key={title} className="rounded-xl border border-line/[0.07] bg-line/[0.02] p-3">
+                    <p className="text-xs font-semibold text-ink"><span aria-hidden="true">{icon}</span> {title}</p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-inkdim">{body}</p>
+                  </div>
+                ))}
+              </div>
+              {!telegram && (
+                <button
+                  type="button"
+                  onClick={simulateCrash}
+                  className="btn-ghost mt-4 !border-red-500/30 !text-red-300 hover:!bg-red-500/[0.08]"
+                >
+                  <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
+                  Simulate Vercel Crash → Telegram Alert
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -484,7 +543,7 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
                         <Markdown text={m.content} />
                         {shownDiffs(m) && <DiffViewer files={shownDiffs(m)!} />}
                         <div className="mt-2 text-[11px] font-medium uppercase tracking-wide text-inkdim">
-                          Demo agent · {m.source}
+                          {m.via === 'ai' ? 'Live AI · read-only sandbox' : m.via === 'local' ? 'Sandbox reply · built-in demo brain' : `Demo agent · ${m.source}`}
                         </div>
                       </div>
                     </div>
@@ -649,8 +708,9 @@ src/components/Hero.tsx(14,21): error TS2339: Property 'tagline' does not exist 
 
           <section className="card text-xs leading-relaxed text-inkdim" aria-label="Demo notes">
             <p>
-              Simulated sandbox — nothing leaves this browser. Press “Simulate Vercel Crash → Telegram Alert”
-              in the Vercel panel to watch the self-healing crash flow, then apply the fix in one click.
+              Simulated repos — the chat brain is strictly read-only: it can&apos;t touch real GitHub/Vercel
+              and never sees any API keys. Press “Simulate Vercel Crash → Telegram Alert” above to watch the
+              self-healing crash flow, then apply the fix in one click.
             </p>
             <button type="button" className="btn-ghost mt-2 w-full md:hidden" onClick={onExit}>
               <LogOut size={14} strokeWidth={1.75} aria-hidden="true" />

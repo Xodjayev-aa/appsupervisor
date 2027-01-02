@@ -1407,3 +1407,62 @@ def test_demo_chat_public_sandbox_is_read_only_and_rate_limited(w):
     codes = [w.client.post("/api/demo/chat", json={"message": "x", "mode": "general"}).status_code for _ in range(21)]
     assert codes[:20] == [200] * 20 and codes[20] == 429
     w.index._DEMO_HITS.clear()
+
+
+
+def test_demo_chat_model_translation_retry_and_graceful_settings_failure(w):
+    """Demo model picker must never 404 against a mismatched provider: known picker
+    ids are translated to the Vault provider, failures retry with the planner model,
+    responses carry source='ai', and a settings-load failure degrades to the sandbox
+    fallback instead of a 500."""
+    w.index._DEMO_HITS.clear()
+    w.llm.always = {"role": "assistant", "content": "demo ok"}
+    # route the other provider hosts to the same fake LLM (fixture only mocks Groq)
+    w.mock.post("https://openrouter.ai/api/v1/chat/completions").mock(side_effect=w.llm.handler)
+    w.mock.post("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions").mock(side_effect=w.llm.handler)
+    try:
+        # OpenRouter Vault + Gemini picker id -> translated OpenRouter id
+        w.sb.put(ai_base_url="https://openrouter.ai/api/v1",
+                 planner_model="meta-llama/llama-3.3-70b-instruct:free")
+        r = w.client.post("/api/demo/chat", json={"message": "hi", "mode": "general", "model": "gemini-2.5-flash"})
+        assert r.status_code == 200, r.text
+        b = r.json()
+        assert b["fallback"] is False and b["source"] == "ai" and b["model"] == "google/gemini-2.5-flash"
+        assert w.llm.requests[-1]["model"] == "google/gemini-2.5-flash"
+        assert "tools" not in w.llm.requests[-1]
+        # Groq Vault (default) + OpenRouter free picker id -> mapped back to the planner model
+        w.sb.put(ai_base_url="https://api.groq.com/openai/v1", planner_model="openai/gpt-oss-120b")
+        r = w.client.post("/api/demo/chat", json={"message": "hi", "mode": "general",
+                                                  "model": "qwen/qwen-2.5-coder-32b-instruct:free"})
+        assert r.status_code == 200 and r.json()["fallback"] is False and r.json()["source"] == "ai"
+        assert w.llm.requests[-1]["model"] == "openai/gpt-oss-120b"
+        # Gemini Vault + Llama picker id -> Gemini flash
+        w.sb.put(ai_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+                 planner_model="gemini-2.5-flash")
+        r = w.client.post("/api/demo/chat", json={"message": "hi", "mode": "general",
+                                                  "model": "meta-llama/llama-3.3-70b-instruct:free"})
+        assert r.status_code == 200 and r.json()["fallback"] is False
+        assert w.llm.requests[-1]["model"] == "gemini-2.5-flash"
+        # provider hard-failure -> retried once with the planner model, then clean sandbox fallback (never a 500)
+        w.llm.fail_status = 503
+        before = len(w.llm.requests)
+        r = w.client.post("/api/demo/chat", json={"message": "hi", "mode": "general"})
+        assert r.status_code == 200, r.text
+        b = r.json()
+        assert b["fallback"] is True and b["source"] == "sandbox" and b["error"]
+        assert len(w.llm.requests) > before  # the retry really happened
+        # settings load blows up -> still a clean 200 fallback, not a 500
+        w.llm.fail_status = None
+        orig = w.index.db.get_settings
+        async def boom():
+            raise RuntimeError("db down")
+        w.index.db.get_settings = boom
+        try:
+            r = w.client.post("/api/demo/chat", json={"message": "hi", "mode": "general"})
+        finally:
+            w.index.db.get_settings = orig
+        assert r.status_code == 200 and r.json()["fallback"] is True
+    finally:
+        w.llm.always = None
+        w.llm.fail_status = None
+        w.index._DEMO_HITS.clear()

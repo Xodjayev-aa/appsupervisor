@@ -108,10 +108,13 @@ export interface ChatResult {
 export interface DemoChatResult {
   reply: string
   fallback: boolean
+  /** 'ai' = answered by the server's real Vault model; 'sandbox' = server asked the client to use its built-in demo brain. */
+  source?: 'ai' | 'sandbox'
   mode?: string
   usage?: TokenUsage
   model?: string
   provider?: string
+  error?: string | null
 }
 
 export interface ArenaSide {

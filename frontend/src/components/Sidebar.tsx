@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Code, KeyRound, Lock, MessageSquare, Plus, Settings, ShieldCheck, SquarePen, Trash2, X } from 'lucide-react'
+import { Code, KeyRound, Lock, MessageSquare, Play, Plus, Settings, ShieldCheck, SquarePen, Trash2, X } from 'lucide-react'
 import { api, isOwnerSession } from '../api'
 import type { Project, WorkspaceMode } from '../types'
 import { LogoLockup } from './AppSupervisorLogo'
@@ -45,7 +45,7 @@ function NavRow({ icon, label, active, onClick }: { icon: ReactNode; label: stri
   )
 }
 
-export default function Sidebar({ projects, activeId, onSelect, onChanged, onVault, onLock, mode, onModeNav, onNewChat, onSettings }: {
+export default function Sidebar({ projects, activeId, onSelect, onChanged, onVault, onLock, mode, onModeNav, onNewChat, onSettings, onDemo }: {
   projects: Project[]
   activeId: string | null
   onSelect: (id: string) => void
@@ -56,6 +56,7 @@ export default function Sidebar({ projects, activeId, onSelect, onChanged, onVau
   onModeNav: (target: NavTarget) => void
   onNewChat: () => void
   onSettings: () => void
+  onDemo?: () => void
 }) {
   const [connectOpen, setConnectOpen] = useState(false)
   const [name, setName] = useState('')
@@ -174,8 +175,20 @@ export default function Sidebar({ projects, activeId, onSelect, onChanged, onVau
         </p>
       </div>
 
-      {/* Bottom profile/settings bar: Settings, Vault (+ encryption), Lock */}
+      {/* Bottom profile/settings bar: Judge Demo, Settings, Vault (+ encryption), Lock */}
       <div className="space-y-2 border-t border-line/[0.07] p-2.5">
+        {onDemo && (
+          <button
+            type="button"
+            onClick={onDemo}
+            aria-label="Open the interactive judge demo"
+            title="Interactive Demo — try it with sample repos, no real keys touched"
+            className="flex w-full items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-2.5 py-2 text-[13px] font-medium text-emerald-300 transition duration-150 hover:bg-emerald-500/[0.12] hover:text-emerald-200"
+          >
+            <Play size={15} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
+            <span className="truncate">Judge Demo</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onSettings}
