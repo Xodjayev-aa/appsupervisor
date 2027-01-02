@@ -105,6 +105,15 @@ export interface ChatResult {
   provider?: string
 }
 
+export interface DemoChatResult {
+  reply: string
+  fallback: boolean
+  mode?: string
+  usage?: TokenUsage
+  model?: string
+  provider?: string
+}
+
 export interface ArenaSide {
   label: string
   model: string

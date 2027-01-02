@@ -343,7 +343,8 @@ def test_protected_routes_reject_bad_auth(w, method, path, hdr):
 
 def test_all_api_routes_are_covered_by_auth_test(w):
     open_routes = {"/api/health", "/api/uptime-alert", "/api/telegram", "/api/openapi.json", "/openapi.json",
-                   "/api/auth/request-code", "/api/auth/verify", "/api/vercel-webhook", "/api/cron/daily-report"}
+                   "/api/auth/request-code", "/api/auth/verify", "/api/vercel-webhook", "/api/cron/daily-report",
+                   "/api/demo/chat"}  # intentionally public Judge Demo sandbox (rate-limited, read-only, no tools)
     paths = {r.path.replace("{pid}", "x").replace("{service}", "github").replace("{email}", "x@y.z") for r in w.index.app.routes if hasattr(r, "methods")}
     covered = {p for _, p in PROTECTED}
     assert paths - covered - open_routes == set()
@@ -1361,3 +1362,48 @@ def test_brand_assets_exist_and_are_wired():
     for comp in ("Login.tsx", "Sidebar.tsx"):
         src = (ROOT / "frontend" / "src" / "components" / comp).read_text()
         assert "AppSupervisorLogo" in src, comp
+
+
+# --------------------------------------------------------------------------- demo chat (public sandbox)
+def test_demo_chat_public_sandbox_is_read_only_and_rate_limited(w):
+    """POST /api/demo/chat: no auth, real configured model, simulated context only.
+
+    Must never leak Vault secrets, never pass tools to the LLM (so no GitHub/Vercel
+    mutation is possible), fall back cleanly when no server AI key is configured,
+    cap input at 1000 chars, and stop at 20 requests/hour/IP.
+    """
+    w.index._DEMO_HITS.clear()
+    w.llm.coder_out = "Root cause: TS2339 in Hero.tsx — declare the tagline prop."
+    # public: no Authorization header at all
+    r = w.client.post("/api/demo/chat", json={"message": "wassup, why did my build fail?", "mode": "general"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["fallback"] is False and "TS2339" in body["reply"]
+    assert body["usage"]["total_tokens"] >= 0 and body["model"]
+    # Vault secrets never leak into the public response
+    for secret in ("gsk_testkey1234567890", "ghp_x", "vc_x", TG_TOKEN):
+        assert secret not in r.text
+    sent = w.llm.requests[-1]
+    assert "tools" not in sent  # no toolbelt -> no GitHub/Vercel mutation possible
+    assert w.gh.commits == []
+    # studio mode injects the simulated repo context (and still passes no tools)
+    r2 = w.client.post("/api/demo/chat", json={"message": "Fix my latest failed Vercel build", "mode": "studio",
+                                               "demo_repo": "judge-demo/cosmo-portfolio", "automation_mode": "pr"})
+    assert r2.status_code == 200, r2.text
+    sys_content = w.llm.requests[-1]["messages"][0]["content"]
+    assert "cosmo-portfolio" in sys_content and "TS2339" in sys_content
+    assert "tools" not in w.llm.requests[-1] and w.gh.commits == []
+    # input is capped at 1000 chars before it reaches the model
+    r3 = w.client.post("/api/demo/chat", json={"message": "y" * 5000, "mode": "general"})
+    assert r3.status_code == 200, r3.text
+    assert len(w.llm.requests[-1]["messages"][-1]["content"]) == 1000
+    # no server AI key -> clean fallback flag (the frontend renders its local sandbox reply)
+    w.sb.put(ai_api_key="")
+    r4 = w.client.post("/api/demo/chat", json={"message": "hi", "mode": "general"})
+    assert r4.status_code == 200 and r4.json()["fallback"] is True
+    w.sb.put(ai_api_key="gsk_testkey1234567890")
+    # rate limit: 20/hour/IP — the 21st request is rejected
+    w.index._DEMO_HITS.clear()
+    codes = [w.client.post("/api/demo/chat", json={"message": "x", "mode": "general"}).status_code for _ in range(21)]
+    assert codes[:20] == [200] * 20 and codes[20] == 429
+    w.index._DEMO_HITS.clear()

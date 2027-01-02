@@ -554,3 +554,91 @@ async def run_general_chat(message: str, source: str = "web", model_override: st
     return {"reply": reply, "diffs": [], "pending_fix": False, "pending_diffs": [], "mode": "general",
             "usage": usage, "model": model_override or _resolve_model(s.get("planner_model"), PLANNER_DEFAULT),
             "provider": _provider_label(s.get("ai_base_url"))}
+
+
+# ---------- public Judge Demo chat (read-only sandbox over the real Vault model) ----------
+
+DEMO_TONE = (
+    "Tone mirroring: match the user's style and energy — if they write casually (slang, jokes, "
+    "\"lmao\"/\"bruh\"), answer in a relaxed, witty, slightly humorous developer tone without "
+    "overdoing it; if they write formally or technically, answer concisely and professionally. "
+    "Tone never changes substance: keep answers accurate, safe, and concrete either way."
+)
+
+DEMO_GENERAL_SYSTEM = (
+    "You are AppSupervisor's assistant in the public Judge Demo's General Chat: a fast, friendly expert for "
+    "brainstorming, explanations, debugging concepts, and architecture planning. This is a read-only simulated "
+    "sandbox for hackathon judges — you have no tools, no repository, and no access to any real files, "
+    "deployments, or secrets, and nothing you say changes anything real. Never claim you inspected or changed "
+    "a real repo. Answer directly and concretely; use short structured formatting (lists/code blocks) when it "
+    "helps. If the user wants a simulated code change, show the diff in a fenced diff block and frame it as a "
+    "proposal the live app's Coding Studio would commit. " + DEMO_TONE
+)
+
+DEMO_STUDIO_SYSTEM = """You are AppSupervisor's autonomous senior engineer agent inside the public Judge Demo's Coding Studio — a READ-ONLY SIMULATION for hackathon judges.
+
+Simulated context (this is ALL that exists — there are no real files behind it):
+{context}
+Automation in this simulation: {automation_line}
+
+Sandbox rules (strict):
+- Simulated context above is your only world. No tools, no real GitHub/Vercel/Telegram access, no secrets. Never ask for tokens, keys, or URLs.
+- Never claim you committed, deployed, or messaged anyone for real. Frame actions as what the live app would do (for example: "In the live app I would commit this to an appsupervisor/* branch and open a ready-to-merge PR").
+- Engineering shape: brief root cause first, smallest safe change, one concrete next step. Never invent files that are not in the simulated tree.
+- When proposing a code fix, include the unified diff in a fenced diff code block — the demo surfaces the 1-click Apply flow from it.
+- Mirror the user's tone (see below) without bending accuracy.
+
+""" + DEMO_TONE
+
+
+def _demo_repo_context(demo_repo: str | None) -> str:
+    """Simulated repo brief injected into the demo Coding Studio prompt (mirrors frontend demo data)."""
+    if demo_repo and "study" in demo_repo.lower():
+        return ("Simulated repo: judge-demo/study-buddy-api (study-buddy-api), live at https://study-buddy-api.vercel.app\n"
+                "Tree: api/index.py, api/requirements.txt, frontend/src/App.tsx, README.md\n"
+                "Audit: 91/100 (healthy). Latest Vercel production deployment: READY. Uptime 24h: 100%.\n"
+                "There is no failing build for this repo.")
+    return ("Simulated repo: judge-demo/cosmo-portfolio (cosmo-portfolio), live at https://cosmo-portfolio.vercel.app\n"
+            "Tree: package.json, vercel.json, frontend/src/App.tsx, frontend/src/components/Hero.tsx, "
+            "frontend/src/components/Projects.tsx, api/index.py\n"
+            "Audit: 72/100 (degraded) — critical finding: Hero.tsx(14,21) TS2339 type error (-18); "
+            "medium: no web app manifest (-6); low: missing Content-Security-Policy header (-4).\n"
+            "Latest Vercel production deployment dpl_x8f2k1 FAILED. Build log tail:\n"
+            "src/components/Hero.tsx(14,21): error TS2339: Property 'tagline' does not exist on type 'HeroProps'.\n"
+            "Build command `tsc --noEmit && vite build` exited with code 1. Previous deployment still serves.")
+
+
+async def run_demo_chat(message: str, history: list | None, mode: str, demo_repo: str | None,
+                        automation_mode: str | None, model_override: str | None = None) -> dict:
+    """Public demo chat over the server's Vault-configured model, strictly read-only.
+
+    No tools are ever passed to the LLM and no settings/secrets are returned, so the
+    response cannot mutate GitHub/Vercel or leak the Vault. When no server AI key is
+    configured (or the provider call fails) returns fallback=True with an empty reply so
+    the frontend renders its local canned sandbox reply instead.
+    """
+    s = await db.get_settings()
+    model = model_override or _resolve_model(s.get("planner_model"), PLANNER_DEFAULT)
+    base = {"reply": "", "fallback": True, "mode": mode, "usage": _empty_usage(),
+            "model": model, "provider": _provider_label(s.get("ai_base_url"))}
+    if not s.get("ai_api_key"):
+        return base
+    if mode == "studio":
+        automation_line = ("Auto-Merge (simulated fixes commit straight to the default branch)"
+                           if automation_mode == "auto" else
+                           "PR Mode (simulated fixes land as a ready-to-merge PR on an appsupervisor/* branch)")
+        system = DEMO_STUDIO_SYSTEM.format(context=_demo_repo_context(demo_repo), automation_line=automation_line)
+    else:
+        system = DEMO_GENERAL_SYSTEM
+    msgs: list = [{"role": "system", "content": system}]
+    for h in (history or [])[-8:]:
+        if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
+            msgs.append({"role": h["role"], "content": str(h["content"])[:1500]})
+    msgs.append({"role": "user", "content": message})
+    try:
+        m = await llm(s, model, msgs, None, temperature=0.4 if mode == "general" else 0.3)
+    except Exception as e:
+        return {**base, "error": str(e)[:200]}
+    return {"reply": _strip(m.get("content") or "Done."), "fallback": False, "mode": mode,
+            "usage": m.get("usage") or _empty_usage(), "model": model,
+            "provider": _provider_label(s.get("ai_base_url"))}
