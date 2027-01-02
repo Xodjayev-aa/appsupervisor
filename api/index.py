@@ -320,10 +320,12 @@ async def _arena_one(s: dict, label: str, model: str, prompt: str) -> dict:
         msg = await agent.llm(s, model, [{"role": "system", "content": "You are a concise expert engineer. Answer directly."},
                                          {"role": "user", "content": prompt}])
         return {"label": label, "model": model, "reply": agent._strip(msg.get("content") or ""),
-                "ms": int((time.time() - start) * 1000), "error": None}
+                "ms": int((time.time() - start) * 1000), "error": None,
+                "usage": msg.get("usage") or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
     except Exception as e:
         return {"label": label, "model": model, "reply": "",
-                "ms": int((time.time() - start) * 1000), "error": str(e)[:300]}
+                "ms": int((time.time() - start) * 1000), "error": str(e)[:300],
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}}
 
 
 @app.post("/api/arena", dependencies=[Depends(auth)])

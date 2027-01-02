@@ -1,4 +1,4 @@
-import type { AccessUser, ArenaResult, Audit, AutomationMode, ChatMsg, Deployment, GithubRepo, InviteResult, Monitor, Project, SettingField, VercelActionResult, VercelLogs, WorkspaceMode } from './types'
+import type { AccessUser, ArenaResult, Audit, AutomationMode, ChatMsg, ChatResult, Deployment, GithubRepo, InviteResult, Monitor, Project, SettingField, VercelActionResult, VercelLogs, WorkspaceMode } from './types'
 
 const TIMEOUT_MS = 60_000
 const KEY = 'appsupervisor.token'
@@ -47,7 +47,7 @@ export const api = {
   delProject: (id: string) => req('DELETE', `/api/projects/${id}`),
   setActive: (id: string) => req('PUT', `/api/active/${id}`),
   history: () => req<ChatMsg[]>('GET', '/api/history'),
-  chat: (message: string, mode: WorkspaceMode = 'studio') => req<{ reply: string; pending_fix: boolean }>('POST', '/api/chat', { message, mode }),
+  chat: (message: string, mode: WorkspaceMode = 'studio') => req<ChatResult>('POST', '/api/chat', { message, mode }),
   arena: (message: string) => req<ArenaResult>('POST', '/api/arena', { message }),
   commitFix: () => req<{ ok: boolean; message: string }>('POST', '/api/commit-fix'),
   audit: () => req<Audit>('POST', '/api/audit'),

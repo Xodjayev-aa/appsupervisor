@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowUp, Check, Columns2, Copy, Trophy } from 'lucide-re
 import { api, isOwnerSession } from '../api'
 import type { ArenaResult, ChatMsg, WorkspaceMode } from '../types'
 import DiffViewer from './DiffViewer'
+import { recordArenaVote, recordTokenUsage } from '../lib/stats'
 import AppSupervisorLogo from './AppSupervisorLogo'
 
 interface OptimisticMsg { id: string; content: string }
@@ -33,7 +34,7 @@ function highlightCode(code: string): ReactNode[] {
   CODE_TOKEN.lastIndex = 0
   while ((m = CODE_TOKEN.exec(code))) {
     if (m.index > last) out.push(code.slice(last, m.index))
-    const cls = m[1] ? 'italic text-zinc-600' : m[2] ? 'text-emerald-300/90' : m[3] ? 'text-cyan-300' : 'text-amber-200/90'
+    const cls = m[1] ? 'italic text-inkdim' : m[2] ? 'text-emerald-300/90' : m[3] ? 'text-cyan-300' : 'text-amber-200/90'
     if (!m[1] && KEYWORDS.test(m[0]) && !m[2]) out.push(<span key={k++} className="text-cyan-300">{m[0]}</span>)
     else out.push(<span key={k++} className={cls}>{m[0]}</span>)
     last = m.index + m[0].length
@@ -52,20 +53,20 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
     } catch { /* clipboard unavailable */ }
   }
   return (
-    <div className="group/code my-2.5 overflow-hidden rounded-xl border border-white/[0.07] bg-black/50">
-      <div className="flex items-center justify-between border-b border-white/[0.07] px-3 py-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-500">{lang || 'code'}</span>
+    <div className="group/code my-2.5 overflow-hidden rounded-xl border border-line/[0.07] bg-black/50">
+      <div className="flex items-center justify-between border-b border-line/[0.07] px-3 py-1.5">
+        <span className="font-mono text-[10px] uppercase tracking-wide text-inkdim">{lang || 'code'}</span>
         <button
           type="button"
           onClick={copy}
           aria-label="Copy code"
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-400 transition duration-150 hover:bg-white/[0.06] hover:text-zinc-100"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-inkfaint transition duration-150 hover:bg-line/[0.06] hover:text-ink"
         >
           {copied ? <Check size={13} strokeWidth={1.75} className="text-emerald-400" aria-hidden="true" /> : <Copy size={13} strokeWidth={1.75} aria-hidden="true" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-zinc-300">{highlightCode(code)}</pre>
+      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-inksoft">{highlightCode(code)}</pre>
     </div>
   )
 }
@@ -74,11 +75,11 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const parts = text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g)
   return parts.map((part, i) => {
     if (part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={`${keyPrefix}-${i}`} className="font-semibold text-zinc-50">{part.slice(2, -2)}</strong>
+      return <strong key={`${keyPrefix}-${i}`} className="font-semibold text-ink">{part.slice(2, -2)}</strong>
     }
     if (part.startsWith('`') && part.endsWith('`') && part.length > 1) {
       return (
-        <code key={`${keyPrefix}-${i}`} className="rounded-md border border-white/[0.07] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[0.85em] text-emerald-200">
+        <code key={`${keyPrefix}-${i}`} className="rounded-md border border-line/[0.07] bg-line/[0.05] px-1.5 py-0.5 font-mono text-[0.85em] text-emerald-200">
           {part.slice(1, -1)}
         </code>
       )
@@ -107,7 +108,7 @@ function Markdown({ text }: { text: string }) {
     const heading = line.match(/^(#{1,4})\s+(.*)$/)
     if (heading) {
       blocks.push(
-        <div key={key++} className="mt-3 mb-1 text-[15px] font-semibold tracking-[-0.01em] text-zinc-50">
+        <div key={key++} className="mt-3 mb-1 text-[15px] font-semibold tracking-[-0.01em] text-ink">
           {renderInline(heading[2], `h${key}`)}
         </div>,
       )
@@ -123,7 +124,7 @@ function Markdown({ text }: { text: string }) {
       }
       const ListTag = ordered ? 'ol' : 'ul'
       blocks.push(
-        <ListTag key={key++} className={`space-y-1 pl-5 text-sm leading-6 text-zinc-300 ${ordered ? 'list-decimal' : 'list-disc'} marker:text-zinc-600`}>
+        <ListTag key={key++} className={`space-y-1 pl-5 text-sm leading-6 text-inksoft ${ordered ? 'list-decimal' : 'list-disc'} marker:text-inkdim`}>
           {items.map((item, li) => <li key={li}>{renderInline(item, `li${key}-${li}`)}</li>)}
         </ListTag>,
       )
@@ -139,7 +140,7 @@ function Markdown({ text }: { text: string }) {
       buf.push(lines[i]); i++
     }
     blocks.push(
-      <p key={key++} className="whitespace-pre-wrap break-words text-sm leading-6 text-zinc-300">
+      <p key={key++} className="whitespace-pre-wrap break-words text-sm leading-6 text-inksoft">
         {renderInline(buf.join('\n'), `p${key}`)}
       </p>,
     )
@@ -185,7 +186,10 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
     setOptimistic({ id: `local-${Date.now()}`, content: m })
     if (arenaMode && mode === 'general') {
       try {
-        setArena(await api.arena(m)); setWinner(null)
+        const res = await api.arena(m)
+        setArena(res); setWinner(null)
+        recordTokenUsage(res.a?.usage, res.a?.model)
+        recordTokenUsage(res.b?.usage, res.b?.model)
       } catch (e: any) {
         setErr(e.message); setText(m); setOptimistic(null)
       }
@@ -193,7 +197,8 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
       return
     }
     try {
-      await api.chat(m, mode)
+      const res = await api.chat(m, mode)
+      recordTokenUsage(res.usage, res.provider || res.model)
     } catch (e: any) {
       setErr(e.message); setText(m); setOptimistic(null)
     }
@@ -207,6 +212,7 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
   const pickWinner = async (side: 'a' | 'b') => {
     setWinner(side)
     const model = arena?.[side]?.model
+    if (model) recordArenaVote(model, arena?.[side === 'a' ? 'b' : 'a']?.model)
     if (model && isOwnerSession()) {
       try { await api.saveSettings({ coder_model: model }) } catch { /* non-owner: highlight only */ }
     }
@@ -218,22 +224,22 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
     : messages
 
   return (
-    <div className="flex h-full flex-col bg-[#09090b]">
+    <div className="flex h-full flex-col bg-canvas">
       <div className="min-h-0 flex-1 overflow-y-auto" role="log" aria-label="Conversation">
         <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6">
           {shown.length === 0 && (
             <div className="mx-auto mt-16 max-w-md text-center">
               <div className="mb-4 flex justify-center"><AppSupervisorLogo size={44} /></div>
-              <p className="text-base font-medium tracking-[-0.01em] text-zinc-100">{mode === 'general' ? 'What is on your mind?' : 'What should the agent do?'}</p>
-              <p className="mt-1.5 text-sm leading-relaxed text-zinc-500">
+              <p className="text-base font-medium tracking-[-0.01em] text-ink">{mode === 'general' ? 'What is on your mind?' : 'What should the agent do?'}</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-inkdim">
                 {mode === 'general'
-                  ? <>General Chat needs no repo — brainstorm, plan architecture, or ask anything. Turn on <span className="text-zinc-300">Arena</span> to run the same prompt on two models side by side.</>
+                  ? <>General Chat needs no repo — brainstorm, plan architecture, or ask anything. Turn on <span className="text-inksoft">Arena</span> to run the same prompt on two models side by side.</>
                   : 'Ask in plain words — it can inspect repos, run audits, explain failed builds, and open fix PRs. Or tap an example.'}
               </p>
               <div className="mt-5 flex flex-col gap-2">
                 {examples.map((ex) => (
                   <button key={ex} type="button" onClick={() => pickExample(ex)}
-                    className="rounded-full border border-white/[0.07] bg-white/[0.02] px-4 py-2 text-left text-[13px] text-zinc-400 transition duration-150 hover:bg-white/[0.04] hover:text-zinc-100">
+                    className="rounded-full border border-line/[0.07] bg-line/[0.02] px-4 py-2 text-left text-[13px] text-inkfaint transition duration-150 hover:bg-line/[0.04] hover:text-ink">
                     {ex}
                   </button>
                 ))}
@@ -247,8 +253,8 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
             </div>
           ) : m.role === 'user' ? (
             <div key={m.id} className="animate-msg flex justify-end">
-              <div className="max-w-[85%] rounded-[22px] bg-white/[0.06] px-4 py-2.5 ring-1 ring-white/[0.07]">
-                <div className="whitespace-pre-wrap break-words text-sm leading-6 text-zinc-100">{m.content}</div>
+              <div className="max-w-[85%] rounded-[22px] bg-line/[0.06] px-4 py-2.5 ring-1 ring-line/[0.07]">
+                <div className="whitespace-pre-wrap break-words text-sm leading-6 text-ink">{m.content}</div>
               </div>
             </div>
           ) : (
@@ -257,7 +263,7 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
               <div className="min-w-0 flex-1">
                 <Markdown text={m.content} />
                 {m.meta?.diffs && m.meta.diffs.length > 0 && <DiffViewer files={m.meta.diffs} />}
-                <div className="mt-2 text-[11px] font-medium uppercase tracking-wide text-zinc-600">
+                <div className="mt-2 text-[11px] font-medium uppercase tracking-wide text-inkdim">
                   Agent · {m.source}
                 </div>
               </div>
@@ -265,17 +271,17 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
           ))}
           {arena && (
             <section aria-label="Arena compare results" className="animate-msg space-y-2">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Arena compare — {arena.prompt.length > 60 ? arena.prompt.slice(0, 60) + '…' : arena.prompt}</p>
+              <p className="text-[11px] font-medium uppercase tracking-wide text-inkdim">Arena compare — {arena.prompt.length > 60 ? arena.prompt.slice(0, 60) + '…' : arena.prompt}</p>
               <div className="grid gap-3 md:grid-cols-2">
                 {(['a', 'b'] as const).map((side) => {
                   const r = arena[side]
                   const isWin = winner === side
                   return (
-                    <div key={side} className={`rounded-2xl border bg-[#0c0c0f] p-4 text-sm shadow-sm transition duration-150 ${
-                      isWin ? 'border-emerald-500/40 ring-1 ring-emerald-500/30' : 'border-white/[0.07]'}`}>
+                    <div key={side} className={`rounded-2xl border bg-panel p-4 text-sm shadow-sm transition duration-150 ${
+                      isWin ? 'border-emerald-500/40 ring-1 ring-emerald-500/30' : 'border-line/[0.07]'}`}>
                       <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate font-mono text-xs text-zinc-400">{r.label} · {r.model}</span>
-                        <span className="shrink-0 text-[11px] text-zinc-600">{r.ms}ms</span>
+                        <span className="min-w-0 truncate font-mono text-xs text-inkfaint">{r.label} · {r.model}</span>
+                        <span className="shrink-0 text-[11px] text-inkdim">{r.ms}ms</span>
                       </div>
                       {r.error
                         ? <p className="text-xs leading-relaxed text-red-300">{r.error}</p>
@@ -307,7 +313,7 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.15s' }} />
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.3s' }} />
               </span>
-              <span className="text-sm text-zinc-500">{arenaMode && mode === 'general' ? 'Running both models…' : mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
+              <span className="text-sm text-inkdim">{arenaMode && mode === 'general' ? 'Running both models…' : mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
             </div>
           )}
           <div ref={end} />
@@ -316,9 +322,9 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
       {/* Floating composer */}
       <div className="px-3 pb-3 pt-1 sm:px-4 sm:pb-4">
         <div className="mx-auto w-full max-w-3xl">
-          <div className="flex items-end gap-2 rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-2 shadow-pop transition duration-150 focus-within:border-emerald-500/30">
+          <div className="flex items-end gap-2 rounded-2xl border border-line/[0.08] bg-panel p-2 shadow-pop transition duration-150 focus-within:border-emerald-500/30">
             <label htmlFor="chat-input" className="sr-only">Message the agent</label>
-            <textarea id="chat-input" ref={inputRef} className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-zinc-100 outline-none placeholder:text-zinc-600" rows={2} placeholder={mode === 'general' ? 'Ask anything…' : 'Tell the agent what to build or fix in this repo…'} value={text}
+            <textarea id="chat-input" ref={inputRef} className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-ink outline-none placeholder:text-inkdim" rows={2} placeholder={mode === 'general' ? 'Ask anything…' : 'Tell the agent what to build or fix in this repo…'} value={text}
               onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
             {mode === 'general' && (
               <button
@@ -328,7 +334,7 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
                 title="Arena Compare: run this prompt on two models side by side"
                 onClick={() => setArenaMode(!arenaMode)}
                 className={`mb-0.5 inline-flex shrink-0 items-center gap-1.5 self-center rounded-full border px-2.5 py-1.5 text-xs transition duration-150 ${
-                  arenaMode ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-white/[0.07] text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
+                  arenaMode ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-line/[0.07] text-inkfaint hover:bg-line/[0.04] hover:text-ink'
                 }`}
               >
                 <Columns2 size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -340,7 +346,7 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
               <span className="hidden sm:inline">{arenaMode && mode === 'general' ? 'Compare' : 'Send'}</span>
             </button>
           </div>
-          <p className="mt-1.5 text-center text-[11px] text-zinc-600">Enter to send · Shift+Enter for a new line</p>
+          <p className="mt-1.5 text-center text-[11px] text-inkdim">Enter to send · Shift+Enter for a new line</p>
         </div>
       </div>
     </div>

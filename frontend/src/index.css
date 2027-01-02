@@ -3,10 +3,35 @@
 @tailwind utilities;
 
 /*
- * AppSupervisor visual system — Linear/Vercel/Raycast-grade obsidian surfaces.
- * Canvas #09090B, elevated panels #0C0C0F, hairline borders rgba(255,255,255,0.07),
- * hover wash rgba(255,255,255,0.04), emerald #10B981 reserved for primary actions.
+ * AppSupervisor visual system — Linear/Vercel/Raycast-grade surfaces.
+ * Dark (default): canvas #09090B, panels #0C0C0F, hairlines rgba(255,255,255,0.07).
+ * Light: crisp slate/white surfaces with slate hairlines. Emerald #10B981 accent in both.
+ * All surfaces/text/borders resolve through these CSS variables (Settings → Appearance).
  */
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas-rgb: 9 9 11;
+  --panel-rgb: 12 12 15;
+  --raise-rgb: 24 24 27;
+  --ink-rgb: 250 250 250;
+  --inksoft-rgb: 212 212 216;
+  --inkfaint-rgb: 161 161 170;
+  --inkdim-rgb: 113 113 122;
+  --line-rgb: 255 255 255;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+  --canvas-rgb: 248 250 252;
+  --panel-rgb: 255 255 255;
+  --raise-rgb: 241 245 249;
+  --ink-rgb: 15 23 42;
+  --inksoft-rgb: 51 65 85;
+  --inkfaint-rgb: 100 116 139;
+  --inkdim-rgb: 100 116 139;
+  --line-rgb: 15 23 42;
+}
 
 html {
   scroll-behavior: smooth;
@@ -17,7 +42,7 @@ body,
   height: 100%;
 }
 body {
-  background-color: #09090b;
+  background-color: rgb(var(--canvas-rgb));
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -31,14 +56,14 @@ body {
 /* Quiet, thin scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scrollbar-color: rgb(var(--ink-rgb) / 0.18) transparent;
 }
 *::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 *::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgb(var(--ink-rgb) / 0.18);
   border-radius: 999px;
 }
 
@@ -50,8 +75,13 @@ body {
 
 /* Faint architectural dot grid (login backdrop) */
 .dot-grid {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px);
+  background-image: radial-gradient(rgb(var(--ink-rgb) / 0.07) 1px, transparent 1px);
   background-size: 24px 24px;
+}
+
+/* Softer elevation shadow on light surfaces */
+[data-theme='light'] .shadow-pop {
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.16);
 }
 
 /* One soft rise for new messages, pop for dialogs, dots for "working…" */
@@ -142,22 +172,22 @@ body {
     box-shadow: 0 0 20px rgba(16, 185, 129, 0.18);
   }
   .btn-ghost {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3.5 py-2 text-sm font-medium text-zinc-300 transition duration-150 hover:bg-white/[0.04] hover:text-zinc-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-line/[0.07] bg-line/[0.02] px-3.5 py-2 text-sm font-medium text-inksoft transition duration-150 hover:bg-line/[0.04] hover:text-ink active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100;
   }
   .input {
-    @apply w-full rounded-lg border border-white/[0.07] bg-white/[0.03] px-3 py-2 text-sm text-zinc-100 shadow-none transition duration-150 placeholder:text-zinc-600 focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20;
+    @apply w-full rounded-lg border border-line/[0.07] bg-line/[0.03] px-3 py-2 text-sm text-ink shadow-none transition duration-150 placeholder:text-inkdim focus:border-emerald-500/50 focus:outline-none focus:ring-2 focus:ring-emerald-500/20;
   }
   .card {
-    @apply rounded-xl border border-white/[0.07] bg-[#0c0c0f] p-3;
+    @apply rounded-xl border border-line/[0.07] bg-panel p-3;
   }
-  /* Segmented pill control (mode switcher, automation toggle, tabs) */
+  /* Segmented pill control (automation toggle, tabs) */
   .segmented {
-    @apply inline-flex items-center gap-0.5 rounded-full border border-white/[0.07] bg-white/[0.03] p-0.5;
+    @apply inline-flex items-center gap-0.5 rounded-full border border-line/[0.07] bg-line/[0.03] p-0.5;
   }
   .segmented-btn {
-    @apply inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-zinc-400 transition duration-150 hover:text-zinc-100;
+    @apply inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-inkfaint transition duration-150 hover:text-ink;
   }
   .segmented-btn-active {
-    @apply bg-white/[0.08] text-zinc-50 shadow-sm;
+    @apply bg-line/[0.08] text-ink shadow-sm;
   }
 }

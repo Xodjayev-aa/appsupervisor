@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, clearToken, getToken } from './api'
 import type { AutomationMode, ChatMsg, GithubRepo, Project, WorkspaceMode } from './types'
-import Sidebar from './components/Sidebar'
+import Sidebar, { type NavTarget } from './components/Sidebar'
 import Chat from './components/Chat'
 import Inspector from './components/Inspector'
 import VaultModal from './components/VaultModal'
+import RepoPicker from './components/RepoPicker'
+import SettingsModal, { type ThemeName } from './components/SettingsModal'
 import Login from './components/Login'
-import { Activity, Code, Columns2, FolderOpen, GitMerge, GitPullRequest, Lock, MessageSquare, PanelRight, X } from 'lucide-react'
-import AppSupervisorLogo, { LogoLockup } from './components/AppSupervisorLogo'
+import { Activity, FolderOpen, GitMerge, GitPullRequest, MessageSquare, PanelRight } from 'lucide-react'
 import DemoWorkspace from './components/DemoWorkspace'
 
 export default function App() {
@@ -21,6 +22,17 @@ export default function App() {
   const [tab, setTab] = useState<'apps' | 'chat' | 'health'>('chat')
   const [arenaMode, setArenaMode] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(true)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  // Appearance (Settings): persisted theme applied via CSS variables on <html>.
+  const [theme, setTheme] = useState<ThemeName>(() =>
+    localStorage.getItem('appsupervisor.theme') === 'light' ? 'light' : 'dark')
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try { localStorage.setItem('appsupervisor.theme', theme) } catch { /* ignore */ }
+  }, [theme])
+  // New Chat boundary: messages at/below this server id stay hidden (localStorage-persisted).
+  const [chatEpoch, setChatEpoch] = useState<number>(() => Number(localStorage.getItem('appsupervisor.chatEpoch') || 0) || 0)
+  const [chatKey, setChatKey] = useState(0)
   const lock = () => { clearToken(); setAuthed(false) }
   // Dual-mode workspace + per-project automation mode + judge demo (client-only sandbox).
   const [demo, setDemo] = useState(() => localStorage.getItem('appsupervisor.demo') === '1')
@@ -47,12 +59,13 @@ export default function App() {
 
   useEffect(() => { const h = () => setAuthed(false); window.addEventListener('unauthorized', h); return () => window.removeEventListener('unauthorized', h) }, [])
 
-  // PWA install prompt (Android/Chrome): offer "Install" instead of hunting the browser menu.
+  // PWA install prompt (Android/Chrome): captured here, surfaced in Settings → App & Offline.
   const [installEvt, setInstallEvt] = useState<any>(null)
-  const [installDismissed, setInstallDismissed] = useState(false)
+  const [installed, setInstalled] = useState(() =>
+    window.matchMedia?.('(display-mode: standalone)').matches || (navigator as any).standalone === true)
   useEffect(() => {
     const onPrompt = (e: any) => { e.preventDefault(); setInstallEvt(e) }
-    const onInstalled = () => setInstallEvt(null)
+    const onInstalled = () => { setInstallEvt(null); setInstalled(true) }
     window.addEventListener('beforeinstallprompt', onPrompt)
     window.addEventListener('appinstalled', onInstalled)
     return () => { window.removeEventListener('beforeinstallprompt', onPrompt); window.removeEventListener('appinstalled', onInstalled) }
@@ -102,6 +115,7 @@ export default function App() {
   if (demo) return <DemoWorkspace onExit={exitDemo} />
   if (!authed) return <Login onDone={() => setAuthed(true)} onDemo={startDemo} />
   const active = projects.find((p) => p.id === activeId)
+  const visibleMsgs = chatEpoch > 0 ? msgs.filter((m) => typeof m.id !== 'number' || m.id > chatEpoch) : msgs
   const select = async (id: string) => { setActiveId(id); try { await api.setActive(id) } catch (e: any) { setLoadErr(e.message) } setTab('chat'); refresh() }
 
   const activeAutomation: AutomationMode = (activeId && automationModes[activeId]) || 'pr'
@@ -126,86 +140,47 @@ export default function App() {
     } catch (e: any) { setLoadErr(e.message) }
   }
 
+  const navMode = (target: NavTarget) => {
+    if (target === 'studio') switchMode('studio')
+    else { switchMode('general'); setArenaMode(target === 'arena') }
+    setTab('chat')
+  }
+  const newChat = () => {
+    const maxId = msgs.reduce((mx, m) => (typeof m.id === 'number' && m.id > mx ? m.id : mx), 0)
+    const epoch = Math.max(chatEpoch, maxId)
+    setChatEpoch(epoch)
+    try { localStorage.setItem('appsupervisor.chatEpoch', String(epoch)) } catch { /* ignore */ }
+    setChatKey((k) => k + 1)
+    setTab('chat')
+  }
+
   return (
-    <div className="flex h-full flex-col bg-[#09090b] md:flex-row">
+    <div className="flex h-full flex-col bg-canvas md:flex-row">
       <div className={`${tab === 'apps' ? 'block' : 'hidden'} h-full md:block md:w-60 md:shrink-0`}>
-        <Sidebar projects={projects} activeId={activeId} onSelect={select} onChanged={refresh} onVault={() => setVault(true)} onLock={lock} />
+        <Sidebar
+          projects={projects}
+          activeId={activeId}
+          onSelect={select}
+          onChanged={refresh}
+          onVault={() => setVault(true)}
+          onLock={lock}
+          mode={mode}
+          arenaMode={arenaMode}
+          onModeNav={navMode}
+          onNewChat={newChat}
+          onSettings={() => setSettingsOpen(true)}
+        />
       </div>
       <main className={`${tab === 'chat' ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
-        {/* 52px top bar: brand + repo selector | mode segmented (+ Arena in General) | automation + inspector + lock */}
-        <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-white/[0.07] bg-[#0c0c0f]/80 px-3 backdrop-blur sm:gap-3 sm:px-4">
-          <span className="hidden shrink-0 md:inline-flex">
-            <LogoLockup size={26} />
-          </span>
-          <span className="shrink-0 md:hidden">
-            <AppSupervisorLogo size={26} />
-          </span>
-          <span className="hidden h-5 w-px shrink-0 bg-white/[0.07] sm:block" aria-hidden="true" />
-          <label htmlFor="studio-repo" className="sr-only">Select repository</label>
-          <select
-            id="studio-repo"
-            aria-label="Select repository"
-            className="min-w-0 max-w-[150px] truncate rounded-lg border border-white/[0.07] bg-white/[0.02] px-2 py-1.5 font-mono text-xs text-zinc-200 transition duration-150 hover:bg-white/[0.04] focus:border-emerald-500/40 focus:outline-none sm:max-w-[230px]"
-            value={activeId || ''}
-            onChange={(e) => pickRepo(e.target.value)}
-          >
-            {!activeId && <option value="">Select a repo…</option>}
-            {projects.map((pr) => (
-              <option key={pr.id} value={pr.id}>{pr.github_repo || pr.name}</option>
-            ))}
-            {ghRepos.filter((r) => !projects.some((pr) => pr.github_repo === r.full_name)).length > 0 && (
-              <optgroup label="Your GitHub repos">
-                {ghRepos
-                  .filter((r) => !projects.some((pr) => pr.github_repo === r.full_name))
-                  .map((r) => (
-                    <option key={r.full_name} value={`gh:${r.full_name}`}>{r.full_name}{r.private ? ' (private)' : ''}</option>
-                  ))}
-              </optgroup>
-            )}
-          </select>
-
-          <div className="flex flex-1 items-center justify-center gap-2">
-            <span className="segmented" role="tablist" aria-label="Workspace mode">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'general'}
-                aria-label="General Chat mode"
-                onClick={() => switchMode('general')}
-                className={`segmented-btn ${mode === 'general' ? 'segmented-btn-active' : ''}`}
-              >
-                <MessageSquare size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden sm:inline">General Chat</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'studio'}
-                aria-label="Coding Studio mode"
-                onClick={() => switchMode('studio')}
-                className={`segmented-btn ${mode === 'studio' ? 'segmented-btn-active' : ''}`}
-              >
-                <Code size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden sm:inline">Coding Studio</span>
-              </button>
+        {/* 52px top bar: repo popover | current mode | automation (Studio) + inspector toggle.
+            The brand lockup and mode navigation live once in the left sidebar. */}
+        <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-line/[0.07] bg-panel/80 px-3 backdrop-blur sm:gap-3 sm:px-4">
+          <RepoPicker projects={projects} ghRepos={ghRepos} activeId={activeId} onPick={pickRepo} />
+          <div className="flex min-w-0 flex-1 items-center justify-center">
+            <span className="hidden truncate text-[11px] font-medium uppercase tracking-[0.08em] text-inkdim sm:block">
+              {mode === 'studio' ? 'Coding Studio' : arenaMode ? 'Arena Compare' : 'General Chat'}
             </span>
-            {mode === 'general' && (
-              <button
-                type="button"
-                aria-pressed={arenaMode}
-                aria-label="Arena compare mode"
-                title="Arena Compare: run this prompt on two models side by side"
-                onClick={() => setArenaMode(!arenaMode)}
-                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition duration-150 ${
-                  arenaMode ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-white/[0.07] bg-white/[0.02] text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
-                }`}
-              >
-                <Columns2 size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span className="hidden sm:inline">Arena</span>
-              </button>
-            )}
           </div>
-
           <span className="flex shrink-0 items-center gap-2">
             {mode === 'studio' && (
               <span className="segmented" role="group" aria-label="Automation mode">
@@ -238,13 +213,10 @@ export default function App() {
               title="Toggle inspector"
               onClick={() => setInspectorOpen(!inspectorOpen)}
               className={`hidden shrink-0 rounded-lg border p-2 transition duration-150 md:inline-flex ${
-                inspectorOpen ? 'border-white/[0.09] bg-white/[0.05] text-zinc-100' : 'border-white/[0.07] text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
+                inspectorOpen ? 'border-line/[0.09] bg-line/[0.05] text-ink' : 'border-line/[0.07] text-inkfaint hover:bg-line/[0.04] hover:text-ink'
               }`}
             >
               <PanelRight size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-            <button className="shrink-0 rounded-lg border border-white/[0.07] p-2 text-zinc-400 transition duration-150 hover:bg-white/[0.04] hover:text-zinc-100" aria-label="Lock and sign out" title="Lock" onClick={lock}>
-              <Lock size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </span>
         </header>
@@ -252,33 +224,34 @@ export default function App() {
         {mode === 'studio' && ghErr && (
           <div className="border-b border-amber-500/20 bg-amber-500/[0.05] px-4 py-1.5 text-[11px] text-amber-200/90">{ghErr}</div>
         )}
-        <div className="min-h-0 flex-1"><Chat messages={msgs} pendingFix={pending} refresh={refresh} mode={mode} arenaMode={arenaMode} onArenaModeChange={setArenaMode} /></div>
+        <div className="min-h-0 flex-1"><Chat key={chatKey} messages={visibleMsgs} pendingFix={pending} refresh={refresh} mode={mode} arenaMode={arenaMode} onArenaModeChange={setArenaMode} /></div>
       </main>
-      <div className={`${tab === 'health' ? 'block' : 'hidden'} ${inspectorOpen ? 'md:block' : 'md:hidden'} h-full w-full shrink-0 border-l border-white/[0.07] bg-[#0c0c0f] md:w-[300px]`}>
+      <div className={`${tab === 'health' ? 'block' : 'hidden'} ${inspectorOpen ? 'md:block' : 'md:hidden'} h-full w-full shrink-0 border-l border-line/[0.07] bg-panel md:w-[300px]`}>
         <Inspector project={active} onAudited={refresh} mode={mode} />
       </div>
-      <nav className="grid grid-cols-3 border-t border-white/[0.07] bg-[#0c0c0f]/95 text-[11px] backdrop-blur md:hidden" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} aria-label="Main">
+      <nav className="grid grid-cols-3 border-t border-line/[0.07] bg-panel/95 text-[11px] backdrop-blur md:hidden" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} aria-label="Main">
         {([
           ['apps', 'Apps', FolderOpen],
           ['chat', 'Chat', MessageSquare],
           ['health', 'Health', Activity],
         ] as const).map(([t, label, Icon]) => (
-          <button key={t} onClick={() => setTab(t)} aria-pressed={tab === t} aria-label={`Show ${label}`} className={`flex flex-col items-center gap-0.5 border-t-2 py-2.5 transition duration-150 ${tab === t ? 'border-emerald-500 text-emerald-300' : 'border-transparent text-zinc-500 hover:text-zinc-300'}`}>
+          <button key={t} onClick={() => setTab(t)} aria-pressed={tab === t} aria-label={`Show ${label}`} className={`flex flex-col items-center gap-0.5 border-t-2 py-2.5 transition duration-150 ${tab === t ? 'border-emerald-500 text-emerald-300' : 'border-transparent text-inkdim hover:text-inksoft'}`}>
             <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
             {label}
           </button>
         ))}
       </nav>
-      {installEvt && !installDismissed && (
-        <div className="fixed inset-x-3 bottom-20 z-40 flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-[#0c0c0f]/95 p-3 shadow-pop backdrop-blur md:bottom-4 md:left-auto md:right-4 md:w-80" role="region" aria-label="Install app">
-          <p className="min-w-0 flex-1 text-xs leading-relaxed text-zinc-300">Install AppSupervisor on this device for one-tap access from your home screen.</p>
-          <button className="btn-primary shrink-0" onClick={installApp}>Install</button>
-          <button className="shrink-0 rounded-md p-1 text-zinc-500 transition duration-150 hover:text-zinc-100" onClick={() => setInstallDismissed(true)} aria-label="Dismiss install prompt">
-            <X size={16} strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        </div>
-      )}
       {vault && <VaultModal onClose={() => setVault(false)} />}
+      {settingsOpen && (
+        <SettingsModal
+          onClose={() => setSettingsOpen(false)}
+          theme={theme}
+          onThemeChange={setTheme}
+          installEvt={installEvt}
+          onInstall={installApp}
+          installed={installed}
+        />
+      )}
     </div>
   )
 }
