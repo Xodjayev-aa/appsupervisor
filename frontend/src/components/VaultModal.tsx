@@ -97,17 +97,17 @@ export default function VaultModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="animate-fade fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Vault settings" className="animate-pop max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-950 p-4" onClick={(e) => e.stopPropagation()}>
+    <div className="animate-fade fixed inset-0 z-50 grid place-items-center bg-black/60 p-4 backdrop-blur-sm" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Vault settings" className="animate-pop max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/[0.08] bg-[#0c0c0f]/95 p-5 shadow-pop backdrop-blur-xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="font-semibold">Vault — BYOK settings</h2>
+          <h2 className="font-semibold tracking-[-0.01em]">Vault — BYOK settings</h2>
           <button className="rounded-md px-2 py-1 text-sm text-zinc-400 transition hover:text-zinc-100" onClick={onClose} aria-label="Close vault">Close</button>
         </div>
         <div className={`mb-3 rounded-md border px-3 py-2 text-xs ${supabaseOk ? 'border-emerald-800 bg-emerald-950/40 text-emerald-200' : 'border-red-900 bg-red-950/40 text-red-200'}`}>
           Supabase env: {supabaseOk ? 'configured' : 'NOT configured — set SUPABASE_URL + SUPABASE_SERVICE_KEY in Vercel (see README)'}
           <button className="ml-2 underline" disabled={!!busy} onClick={() => test('supabase')}>Test</button>
         </div>
-        <section aria-label="AI provider presets" className="mb-3 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
+        <section aria-label="AI provider presets" className="mb-3 rounded-lg border border-white/[0.07] bg-white/[0.02] p-3">
           <div className="text-xs font-medium text-zinc-300">AI provider presets — 1 click fills base URL + models</div>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {presets.map((p) => (
@@ -144,7 +144,7 @@ export default function VaultModal({ onClose }: { onClose: () => void }) {
         </div>
         <button className="btn-primary mt-4 w-full" disabled={!!busy} onClick={saveAll}>Save all filled fields</button>
 
-        <section aria-labelledby="allowed-people-heading" className="mt-6 rounded-lg border border-zinc-800 bg-zinc-900/40 p-3">
+        <section aria-labelledby="allowed-people-heading" className="mt-6 rounded-lg border border-white/[0.07] bg-white/[0.02] p-3">
           <h3 id="allowed-people-heading" className="text-sm font-semibold">Email access</h3>
           <p className="mt-1 text-xs leading-relaxed text-zinc-500">
             No invite needed: anyone can sign in with a 6-digit email code (15 minutes, 5 tries) sent to whatever
@@ -157,7 +157,7 @@ export default function VaultModal({ onClose }: { onClose: () => void }) {
           {invites.length > 0 && (
             <ul className="mt-3 space-y-1">
               {invites.map((u) => (
-                <li key={u.email} className="flex items-center justify-between rounded-md bg-zinc-950/60 px-2 py-1.5 text-sm">
+                <li key={u.email} className="flex items-center justify-between rounded-md bg-white/[0.03] px-2 py-1.5 text-sm">
                   <span className="min-w-0">
                     <span className="block truncate">{u.email}</span>
                     <span className="block text-[11px] text-zinc-500">

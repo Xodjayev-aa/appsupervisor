@@ -1,10 +1,11 @@
 import { useId } from 'react'
 
 /**
- * AppSupervisor brand mark: a geometric shield (guardian/supervisor) wrapped around a
- * terminal pulse — the heartbeat line a DevOps supervisor watches — with node dots at
- * the brackets. Emerald → cyan gradient on obsidian. Used in the header, the lock/login
- * screen, and (as frontend/public/favicon.svg) the browser tab.
+ * AppSupervisor mark — an isometric hexagonal prism with an interlocking geometric "A"
+ * aperture cut through it: razor-sharp emerald (#10B981) → mint (#34D399) bevel facets on
+ * deep obsidian (#09090B) — superseding the earlier shield-and-pulse glyph.
+ * Bold enough to stay crisp at 16×16 (see public/favicon.svg,
+ * which carries the identical geometry). Pair with `LogoLockup` for the wordmark.
  */
 export default function AppSupervisorLogo({ size = 32, className = '' }: { size?: number; className?: string }) {
   const gid = `asg-${useId().replace(/[^a-zA-Z0-9]/g, '')}`
@@ -20,32 +21,44 @@ export default function AppSupervisorLogo({ size = 32, className = '' }: { size?
     >
       <defs>
         <linearGradient id={gid} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#10b981" />
-          <stop offset="1" stopColor="#22d3ee" />
+          <stop offset="0" stopColor="#10B981" />
+          <stop offset="1" stopColor="#34D399" />
         </linearGradient>
       </defs>
-      <rect width="64" height="64" rx="14" fill="#09090b" stroke="#27272a" strokeWidth="1.5" />
-      {/* shield outline */}
-      <path
-        d="M32 7 L49 13 V29 C49 42 42 51.5 32 57 C22 51.5 15 42 15 29 V13 Z"
-        fill="rgba(16,185,129,0.08)"
-        stroke={`url(#${gid})`}
-        strokeWidth="3.5"
-        strokeLinejoin="round"
-      />
-      {/* terminal pulse */}
-      <polyline
-        points="21,31 26,31 29.5,22.5 34.5,39.5 37.5,31 43,31"
-        fill="none"
-        stroke={`url(#${gid})`}
-        strokeWidth="3.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      {/* pulse nodes */}
-      <circle cx="21" cy="31" r="2.6" fill="#10b981" />
-      <circle cx="34.5" cy="39.5" r="2.2" fill="#22d3ee" />
-      <circle cx="43" cy="31" r="2.6" fill="#22d3ee" />
+      <rect width="64" height="64" rx="14" fill="#09090B" />
+      <rect width="64" height="64" rx="14" fill="none" stroke="rgba(255,255,255,0.09)" strokeWidth="1.5" />
+      {/* hexagonal prism body */}
+      <polygon points="32,7 53.7,19.5 53.7,44.5 32,57 10.3,44.5 10.3,19.5" fill={`url(#${gid})`} />
+      {/* bevel facets: left face shaded, top faces lit */}
+      <polygon points="32,7 10.3,19.5 10.3,44.5 32,57 32,32" fill="rgba(9,9,11,0.16)" />
+      <polygon points="32,7 53.7,19.5 32,32" fill="rgba(255,255,255,0.16)" />
+      <polygon points="32,7 10.3,19.5 32,32" fill="rgba(255,255,255,0.26)" />
+      {/* interlocking "A" aperture */}
+      <path d="M32 19 L45 45 H38 L35.6 39.5 H28.4 L26 45 H19 Z" fill="#09090B" />
+      <polygon points="32,27.5 36.2,38 27.8,38" fill="#09090B" />
     </svg>
+  )
+}
+
+/** Logo + Inter wordmark (tracking −0.03em) + sleek "v2" pill. */
+export function LogoLockup({
+  size = 28,
+  wordmarkClassName = 'text-[15px] font-semibold tracking-[-0.03em] text-zinc-50',
+  showPill = true,
+}: {
+  size?: number
+  wordmarkClassName?: string
+  showPill?: boolean
+}) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      <AppSupervisorLogo size={size} />
+      <span className={wordmarkClassName}>AppSupervisor</span>
+      {showPill && (
+        <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-px text-[10px] font-semibold leading-4 text-emerald-300">
+          v2
+        </span>
+      )}
+    </span>
   )
 }

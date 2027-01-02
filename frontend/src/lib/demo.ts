@@ -137,9 +137,9 @@ export const DEMO_DARK_DIFF: DiffFile[] = [
 ]
 
 export const DEMO_TELEGRAM_DIGEST = [
-  '📊 AppSupervisor daily digest — demo',
-  '🟢 study-buddy-api • status: up • score: 91/100 • uptime 24h: 100.000%',
-  '🔴 cosmo-portfolio • status: deploy failed • score: 72/100 • uptime 24h: 99.412%',
+  'AppSupervisor daily digest — demo',
+  'study-buddy-api • status: up • score: 91/100 • uptime 24h: 100.000%',
+  'cosmo-portfolio • status: deploy failed • score: 72/100 • uptime 24h: 99.412%',
   'Summary: 2 app(s) tracked, 1 with a failed deployment — fix proposed, waiting on Apply.',
 ].join('\n')
 

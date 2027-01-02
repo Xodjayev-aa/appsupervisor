@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatMsg, DiffFile, Project } from '../types'
-import AppSupervisorLogo from './AppSupervisorLogo'
+import { Activity, AlertTriangle, ArrowUp, Check, Code, Columns2, LogOut, MessageSquare, RotateCcw, ScrollText, Send } from 'lucide-react'
+import AppSupervisorLogo, { LogoLockup } from './AppSupervisorLogo'
 import DiffViewer from './DiffViewer'
 import {
   DEMO_ARENA_A,
@@ -56,7 +57,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
       role: 'assistant',
       source: 'demo',
       content:
-        '🎮 Judge Demo sandbox — everything here is simulated locally, no API keys needed.\n\n• Coding Studio (default): cosmo-portfolio is loaded with a FAILED Vercel build (dpl_x8f2k1). Ask why it failed, or hit "Simulate Vercel crash" in the right panel to watch the instant Telegram crash alert → 1-click fix flow.\n• General Chat: plain brainstorming assistant with an Arena side-by-side compare.\n• Try "Add a dark-mode hero section" to see a visual diff.',
+        'Judge Demo sandbox — everything here is simulated locally, no API keys needed.\n\n• Coding Studio (default): cosmo-portfolio is loaded with a FAILED Vercel build (dpl_x8f2k1). Ask why it failed, or hit "Simulate Vercel crash" in the right panel to watch the instant Telegram crash alert → 1-click fix flow.\n• General Chat: plain brainstorming assistant with an Arena side-by-side compare.\n• Try "Add a dark-mode hero section" to see a visual diff.',
       meta: null,
     },
   ])
@@ -92,8 +93,8 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
       source: 'demo-agent',
       content:
         automation === 'pr'
-          ? '✅ Fix applied on branch appsupervisor/fix-add-react-dependency — PR #42 opened and ready to merge: github.com/judge-demo/cosmo-portfolio/pull/42\n\nMerging triggers a Vercel rebuild automatically. The deployment in the right panel is now BUILDING with the fix.'
-          : '✅ Auto-Merge: fix committed straight to main on judge-demo/cosmo-portfolio.\n\nVercel is rebuilding now (see the right panel). In PR Mode this same fix would have landed as a ready-to-merge PR instead.',
+          ? 'Fix applied on branch appsupervisor/fix-add-react-dependency — PR #42 opened and ready to merge: github.com/judge-demo/cosmo-portfolio/pull/42\n\nMerging triggers a Vercel rebuild automatically. The deployment in the right panel is now BUILDING with the fix.'
+          : 'Auto-Merge: fix committed straight to main on judge-demo/cosmo-portfolio.\n\nVercel is rebuilding now (see the right panel). In PR Mode this same fix would have landed as a ready-to-merge PR instead.',
       meta: null,
     })
     window.setTimeout(() => {
@@ -102,7 +103,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
         id: `demo-${Date.now()}-deploy`,
         role: 'alert',
         source: 'vercel',
-        content: '✅ Deployment READY — cosmo-portfolio-fix42.vercel.app is live. (Simulated Vercel rebuild finished.)',
+        content: 'Deployment READY — cosmo-portfolio-fix42.vercel.app is live. (Simulated Vercel rebuild finished.)',
         meta: null,
       })
     }, 2600)
@@ -122,7 +123,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
       id: `demo-crash-${Date.now()}`,
       role: 'alert',
       source: 'vercel-webhook',
-      content: '🚨 Vercel deployment.error received for cosmo-portfolio (dpl_demo_crash). AppSupervisor pulled the build logs and ran root-cause triage — see the Telegram card in the right panel.',
+      content: 'Vercel deployment.error received for cosmo-portfolio (dpl_demo_crash). AppSupervisor pulled the build logs and ran root-cause triage — see the Telegram card in the right panel.',
       meta: null,
     })
   }
@@ -166,7 +167,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
         id: `demo-redeploy-${Date.now()}`,
         role: 'assistant',
         source: 'demo-vercel',
-        content: `↻ Redeployed ${active.name} as Production (simulated) — new deployment dpl_demo_redeploy is READY at cosmo-portfolio-re9.vercel.app. In the live app this is one click in the Vercel control panel, next to Promote and Rollback.`,
+        content: `Redeployed ${active.name} as Production (simulated) — new deployment dpl_demo_redeploy is READY at cosmo-portfolio-re9.vercel.app. In the live app this is one click in the Vercel control panel, next to Promote and Rollback.`,
         meta: null,
       })
     }, 1100)
@@ -178,12 +179,11 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
   return (
     <div className="flex h-full flex-col md:flex-row" aria-label="AppSupervisor interactive demo">
       {/* Sidebar: sample repos */}
-      <div className="hidden h-full w-72 shrink-0 md:block">
-        <div className="flex h-full flex-col border-r border-zinc-800 bg-zinc-950/60">
-          <div className="flex items-center gap-2 border-b border-zinc-800 px-3 py-3 font-semibold tracking-tight">
-            <AppSupervisorLogo size={24} />
-            AppSupervisor
-            <span className="ml-auto rounded-full bg-cyan-600/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-cyan-300 ring-1 ring-cyan-700/50">
+      <div className="hidden h-full w-60 shrink-0 md:block">
+        <div className="flex h-full flex-col border-r border-white/[0.07] bg-[#0c0c0f]">
+          <div className="flex h-[52px] items-center gap-2 border-b border-white/[0.07] px-3">
+            <LogoLockup size={24} wordmarkClassName="truncate text-sm font-semibold tracking-[-0.03em] text-zinc-50" />
+            <span className="ml-auto rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-px text-[10px] font-semibold uppercase tracking-wide text-cyan-300">
               Demo
             </span>
           </div>
@@ -197,7 +197,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                 type="button"
                 onClick={() => setProjectId(p.id)}
                 aria-current={p.id === projectId ? 'true' : undefined}
-                className={`block w-full rounded-xl px-2.5 py-2 text-left text-sm transition ${p.id === projectId ? 'bg-emerald-700/15 ring-1 ring-emerald-700/50' : 'hover:bg-zinc-900'}`}
+                className={`block w-full rounded-lg px-2.5 py-2 text-left text-sm transition duration-150 ${p.id === projectId ? 'bg-white/[0.06] ring-1 ring-white/[0.07]' : 'hover:bg-white/[0.04]'}`}
               >
                 <span className="flex items-center gap-2">
                   <span className="font-medium">{p.name}</span>
@@ -210,13 +210,14 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
               </button>
             ))}
           </div>
-          <div className="border-t border-zinc-800 p-3">
+          <div className="border-t border-white/[0.07] p-2.5">
             <button
               type="button"
               onClick={onExit}
-              className="btn-ghost w-full"
+              className="btn-ghost w-full !justify-start !px-2.5 text-[13px]"
             >
-              ← Exit demo (back to sign-in)
+              <LogOut size={15} strokeWidth={1.75} aria-hidden="true" />
+              Exit demo (back to sign-in)
             </button>
           </div>
         </div>
@@ -224,36 +225,58 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
 
       {/* Center: mode switcher + chat */}
       <main className="flex min-h-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center gap-3 border-b border-zinc-800 px-4 py-2.5">
-          <span className="flex items-center gap-2 text-sm">
-            <AppSupervisorLogo size={26} />
-            <span className="font-semibold tracking-tight">AppSupervisor</span>
-            <span className="hidden rounded-full bg-cyan-600/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-cyan-300 ring-1 ring-cyan-700/50 sm:inline">
-              Judge demo
-            </span>
+        <header className="flex h-[52px] shrink-0 items-center gap-3 border-b border-white/[0.07] bg-[#0c0c0f]/80 px-3 backdrop-blur sm:px-4">
+          <span className="hidden shrink-0 md:inline-flex">
+            <LogoLockup size={26} />
           </span>
-          <div className="ml-auto flex items-center gap-1 rounded-xl border border-zinc-800 bg-zinc-900/70 p-1" role="tablist" aria-label="Workspace mode">
-            {(['general', 'studio'] as const).map((md) => (
+          <span className="shrink-0 md:hidden">
+            <AppSupervisorLogo size={26} />
+          </span>
+          <span className="hidden shrink-0 rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-px text-[10px] font-semibold uppercase tracking-wide text-cyan-300 sm:inline-block">
+            Judge demo
+          </span>
+          <div className="flex flex-1 items-center justify-center">
+            <span className="segmented" role="tablist" aria-label="Workspace mode">
               <button
-                key={md}
                 type="button"
                 role="tab"
-                aria-selected={mode === md}
-                onClick={() => setMode(md)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${mode === md ? 'bg-emerald-600 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-100'}`}
+                aria-selected={mode === 'general'}
+                onClick={() => setMode('general')}
+                className={`segmented-btn ${mode === 'general' ? 'segmented-btn-active' : ''}`}
               >
-                {md === 'general' ? '💬 General Chat' : '🛠 Coding Studio'}
+                <MessageSquare size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden sm:inline">General Chat</span>
               </button>
-            ))}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'studio'}
+                onClick={() => setMode('studio')}
+                className={`segmented-btn ${mode === 'studio' ? 'segmented-btn-active' : ''}`}
+              >
+                <Code size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden sm:inline">Coding Studio</span>
+              </button>
+            </span>
           </div>
+          <button
+            type="button"
+            onClick={onExit}
+            aria-label="Exit demo"
+            title="Exit demo"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.07] px-2.5 py-2 text-xs text-zinc-400 transition duration-150 hover:bg-white/[0.04] hover:text-zinc-100"
+          >
+            <LogOut size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span className="hidden sm:inline">Exit demo</span>
+          </button>
         </header>
 
         {mode === 'studio' ? (
-          <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950/50 px-4 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 border-b border-white/[0.07] bg-[#0c0c0f]/60 px-4 py-2 text-xs">
             <label className="text-zinc-400" htmlFor="demo-repo">Repo</label>
             <select
               id="demo-repo"
-              className="rounded-lg border border-zinc-800 bg-zinc-900 px-2 py-1.5 font-mono text-zinc-200"
+              className="rounded-lg border border-white/[0.07] bg-white/[0.02] px-2 py-1.5 font-mono text-zinc-200 transition duration-150 hover:bg-white/[0.04]"
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
             >
@@ -262,12 +285,12 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
               ))}
             </select>
             <span className="ml-2 text-zinc-400">Automation</span>
-            <div className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/70 p-0.5" aria-label="Automation mode">
+            <div className="segmented" aria-label="Automation mode" role="group">
               <button
                 type="button"
                 aria-pressed={automation === 'pr'}
                 onClick={() => setAutomation('pr')}
-                className={`rounded-md px-2 py-1 ${automation === 'pr' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-zinc-100'}`}
+                className={`segmented-btn !h-6 !px-2.5 ${automation === 'pr' ? 'segmented-btn-active' : ''}`}
               >
                 PR Mode
               </button>
@@ -275,7 +298,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                 type="button"
                 aria-pressed={automation === 'auto'}
                 onClick={() => setAutomation('auto')}
-                className={`rounded-md px-2 py-1 ${automation === 'auto' ? 'bg-emerald-600 text-white' : 'text-zinc-400 hover:text-zinc-100'}`}
+                className={`segmented-btn !h-6 !px-2.5 ${automation === 'auto' ? 'segmented-btn-active' : ''}`}
               >
                 Auto-Merge
               </button>
@@ -285,7 +308,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
             </span>
           </div>
         ) : (
-          <div className="border-b border-zinc-800 bg-zinc-950/50 px-4 py-2 text-xs text-zinc-500">
+          <div className="border-b border-white/[0.07] bg-[#0c0c0f]/60 px-4 py-2 text-xs text-zinc-500">
             General Chat — no repo required. Brainstorm, plan, ask anything. Turn on <span className="text-zinc-300">Arena</span> to compare two models side-by-side.
           </div>
         )}
@@ -294,22 +317,24 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
           <div className="mx-auto w-full max-w-3xl space-y-4 p-4">
             {msgs.map((m) =>
               m.role === 'alert' ? (
-                <div key={m.id} role="alert" className="animate-msg rounded-xl border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-200">
-                  {m.content}
+                <div key={m.id} role="alert" className="animate-msg flex items-start gap-2.5 rounded-xl border border-red-500/20 bg-red-500/[0.06] px-3.5 py-2.5 text-sm text-red-200">
+                  <AlertTriangle size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span className="whitespace-pre-wrap break-words">{m.content}</span>
+                </div>
+              ) : m.role === 'user' ? (
+                <div key={m.id} className="animate-msg flex justify-end">
+                  <div className="max-w-[85%] rounded-[22px] bg-white/[0.06] px-4 py-2.5 ring-1 ring-white/[0.07]">
+                    <div className="whitespace-pre-wrap break-words text-sm leading-6 text-zinc-100">{m.content}</div>
+                  </div>
                 </div>
               ) : (
-                <div key={m.id} className={`animate-msg flex ${m.role === 'user' ? 'justify-end' : ''}`}>
-                  <div
-                    className={`max-w-[92%] px-3.5 py-2.5 text-sm shadow-sm sm:max-w-[80%] ${
-                      m.role === 'user'
-                        ? 'rounded-2xl rounded-br-md bg-emerald-600 text-white shadow-emerald-950/40'
-                        : 'rounded-2xl rounded-bl-md bg-zinc-900 text-zinc-100 ring-1 ring-zinc-800'
-                    }`}
-                  >
-                    <div className="whitespace-pre-wrap break-words">{m.content}</div>
+                <div key={m.id} className="animate-msg flex gap-3">
+                  <AppSupervisorLogo size={26} className="mt-0.5" />
+                  <div className="min-w-0 flex-1">
+                    <div className="whitespace-pre-wrap break-words text-sm leading-6 text-zinc-200">{m.content}</div>
                     {shownDiffs(m) && <DiffViewer files={shownDiffs(m)!} />}
-                    <div className={`mt-1.5 text-[10px] font-medium uppercase tracking-wide ${m.role === 'user' ? 'text-emerald-100/70' : 'text-zinc-500'}`}>
-                      {m.role === 'user' ? 'You' : 'Demo agent'} · {m.source}
+                    <div className="mt-2 text-[11px] font-medium uppercase tracking-wide text-zinc-600">
+                      Demo agent · {m.source}
                     </div>
                   </div>
                 </div>
@@ -326,7 +351,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                       ['B', 'qwen/qwen-2.5-coder-32b-instruct:free', arena.b],
                     ] as const
                   ).map(([label, model, reply]) => (
-                    <div key={label} className="rounded-2xl border border-zinc-800 bg-zinc-900 p-3 text-sm shadow-sm">
+                    <div key={label} className="rounded-2xl border border-white/[0.07] bg-[#0c0c0f] p-4 text-sm shadow-sm">
                       <div className="mb-1.5 font-mono text-xs text-zinc-400">{label} · {model}</div>
                       <div className="whitespace-pre-wrap break-words">{reply}</div>
                     </div>
@@ -336,7 +361,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
             )}
 
             {pendingFix && mode === 'studio' && (
-              <div className="animate-msg rounded-xl border border-amber-800 bg-amber-950/30 p-3 text-sm">
+              <div className="animate-msg rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-2.5 text-sm text-amber-100">
                 A proposed fix is waiting (simulated — nothing real is committed).
                 <button type="button" className="btn-primary ml-3" onClick={applyFix}>
                   {automation === 'pr' ? 'Apply fix — open PR (1-click)' : 'Apply fix — commit to main (1-click)'}
@@ -345,21 +370,22 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
             )}
 
             {busy && (
-              <div className="animate-msg inline-flex items-center gap-2 rounded-2xl rounded-bl-md bg-zinc-900 px-3.5 py-2.5 text-sm text-zinc-400 ring-1 ring-zinc-800" aria-live="polite">
+              <div className="animate-msg flex items-center gap-3" aria-live="polite">
+                <AppSupervisorLogo size={26} />
                 <span className="flex gap-1" aria-hidden="true">
                   <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
                   <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.15s' }} />
                   <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.3s' }} />
                 </span>
-                <span>{arenaMode && mode === 'general' ? 'Running both models…' : mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
+                <span className="text-sm text-zinc-500">{arenaMode && mode === 'general' ? 'Running both models…' : mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
               </div>
             )}
             <div ref={end} />
           </div>
         </div>
 
-        <div className="border-t border-zinc-800 bg-zinc-950/70 backdrop-blur">
-          <div className="mx-auto flex w-full max-w-3xl flex-wrap items-end gap-2 p-3">
+        <div className="px-3 pb-3 pt-1 sm:px-4 sm:pb-4">
+          <div className="mx-auto flex w-full max-w-3xl flex-wrap items-end gap-2 rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-2 shadow-pop transition duration-150 focus-within:border-emerald-500/30">
             <div className="flex w-full gap-1.5 sm:w-auto sm:flex-1">
               {DEMO_EXAMPLES[mode].map((ex) => (
                 <button
@@ -377,7 +403,7 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
             <textarea
               id="demo-chat-input"
               ref={inputRef}
-              className="input min-w-0 resize-none"
+              className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-zinc-100 outline-none placeholder:text-zinc-600"
               rows={2}
               placeholder={mode === 'general' ? 'Ask anything — brainstorm, plan, debug…' : `Tell the demo agent what to do in ${active.name}…`}
               value={text}
@@ -385,31 +411,38 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
             />
             {mode === 'general' && (
-              <label className={`flex shrink-0 cursor-pointer items-center gap-1.5 self-center rounded-lg border px-2 py-1.5 text-xs transition ${arenaMode ? 'border-emerald-600 text-emerald-300' : 'border-zinc-800 text-zinc-400 hover:text-zinc-200'}`}>
-                <input type="checkbox" className="accent-emerald-500" checked={arenaMode} onChange={(e) => setArenaMode(e.target.checked)} aria-label="Arena compare mode" />
+              <button
+                type="button"
+                aria-pressed={arenaMode}
+                aria-label="Arena compare mode"
+                onClick={() => setArenaMode(!arenaMode)}
+                className={`mb-0.5 inline-flex shrink-0 items-center gap-1.5 self-center rounded-full border px-2.5 py-1.5 text-xs transition duration-150 ${arenaMode ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-white/[0.07] text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'}`}
+              >
+                <Columns2 size={14} strokeWidth={1.75} aria-hidden="true" />
                 Arena
-              </label>
+              </button>
             )}
-            <button type="button" className="btn-primary shrink-0" disabled={busy || !text.trim()} onClick={send} aria-label="Send message">
-              {arenaMode && mode === 'general' ? 'Compare' : 'Send'}
+            <button type="button" className="btn-primary mb-0.5 h-9 shrink-0 !rounded-xl !px-3.5" disabled={busy || !text.trim()} onClick={send} aria-label="Send message">
+              <ArrowUp size={16} strokeWidth={1.75} aria-hidden="true" />
+              <span className="hidden sm:inline">{arenaMode && mode === 'general' ? 'Compare' : 'Send'}</span>
             </button>
           </div>
         </div>
       </main>
 
       {/* Right panel: Vercel control panel + audit + simulated Telegram */}
-      <div className="max-h-[52dvh] w-full shrink-0 overflow-y-auto border-t border-zinc-800 bg-zinc-950/40 md:h-full md:max-h-none md:w-80 md:border-l md:border-t-0">
+      <div className="max-h-[52dvh] w-full shrink-0 overflow-y-auto border-t border-white/[0.07] bg-[#0c0c0f] md:h-full md:max-h-none md:w-[300px] md:border-l md:border-t-0">
         <div className="space-y-3 p-3 text-sm">
           {mode === 'studio' ? (
             <section className="card space-y-2" aria-label="Demo Vercel control panel">
               <div className="flex items-center justify-between">
                 <h2 className="font-semibold">Vercel control panel</h2>
-                <span className="rounded-full bg-cyan-600/15 px-2 py-0.5 text-[10px] font-semibold uppercase text-cyan-300 ring-1 ring-cyan-700/50">Simulated</span>
+                <span className="rounded-full border border-cyan-500/25 bg-cyan-500/10 px-2 py-px text-[10px] font-semibold uppercase tracking-wide text-cyan-300">Simulated</span>
               </div>
               <p className="break-words font-mono text-[11px] text-zinc-500">{active.name} · {active.live_url}</p>
               <ul className="space-y-1.5 font-mono text-[11px]">
                 {deployments.map((d) => (
-                  <li key={d.id} className="rounded-md bg-zinc-950/60 px-2 py-1.5">
+                  <li key={d.id} className="rounded-lg border border-white/[0.05] bg-white/[0.015] px-2.5 py-1.5 transition duration-150 hover:bg-white/[0.04]">
                     <span className={d.state === 'ERROR' ? 'font-semibold text-red-300' : d.state === 'READY' ? 'font-semibold text-emerald-300' : 'font-semibold text-amber-300'}>
                       {d.state}
                     </span>{' '}
@@ -419,24 +452,27 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
                 ))}
               </ul>
               <div className="flex flex-wrap gap-1.5">
-                <button type="button" className="btn-primary !px-2.5 !py-1 text-xs" disabled={redeploying} onClick={redeploy}>
-                  {redeploying ? 'Redeploying…' : '↻ Redeploy'}
+                <button type="button" className="btn-primary !px-2.5 !py-1.5 text-xs" disabled={redeploying} onClick={redeploy}>
+                  <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
+                  {redeploying ? 'Redeploying…' : 'Redeploy'}
                 </button>
-                <button type="button" className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => setShowLogs((v) => !v)}>
+                <button type="button" className="btn-ghost !px-2.5 !py-1.5 text-xs" onClick={() => setShowLogs((v) => !v)}>
+                  <ScrollText size={14} strokeWidth={1.75} aria-hidden="true" />
                   {showLogs ? 'Hide logs' : 'Build / error logs'}
                 </button>
                 <button
                   type="button"
-                  className="btn-ghost !px-2.5 !py-1 text-xs !border-red-800 !text-red-300"
+                  className="btn-ghost !px-2.5 !py-1.5 text-xs !border-red-500/30 !text-red-300 hover:!bg-red-500/[0.08]"
                   disabled={!!telegram}
                   onClick={simulateCrash}
                   title="Fire a simulated Vercel deployment.error webhook"
                 >
-                  ⚠ Simulate Vercel crash
+                  <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
+                  Simulate Vercel crash
                 </button>
               </div>
               {showLogs && (
-                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-800 bg-black/60 p-2.5 font-mono text-[11px] leading-relaxed text-zinc-300">
+                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-white/[0.07] bg-black/50 p-2.5 font-mono text-[11px] leading-relaxed text-zinc-300">
                   {DEMO_BUILD_LOGS}
                 </pre>
               )}
@@ -456,7 +492,8 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
           <section className="card space-y-2" aria-label="Demo audit">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold">Health &amp; security audit</h2>
-              <button type="button" className="btn-ghost !px-2.5 !py-1 text-xs" onClick={() => setAudit(true)}>
+              <button type="button" className="btn-ghost !px-2.5 !py-1.5 text-xs" onClick={() => setAudit(true)}>
+                <Activity size={14} strokeWidth={1.75} aria-hidden="true" />
                 Run audit
               </button>
             </div>
@@ -485,16 +522,16 @@ export default function DemoWorkspace({ onExit }: { onExit: () => void }) {
           </section>
 
           {telegram && (
-            <section className="animate-pop rounded-2xl border border-zinc-700 bg-zinc-900 p-3 shadow-2xl shadow-black/60" aria-label="Simulated Telegram crash alert">
+            <section className="animate-pop rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-3 shadow-pop" aria-label="Simulated Telegram crash alert">
               <div className="mb-2 flex items-center gap-2">
-                <span className="grid h-7 w-7 place-items-center rounded-full bg-sky-600 text-sm" aria-hidden="true">✈️</span>
+                <span className="grid h-7 w-7 place-items-center rounded-full bg-sky-600" aria-hidden="true"><Send size={14} strokeWidth={1.75} /></span>
                 <div>
                   <div className="text-xs font-semibold">AppSupervisor bot</div>
                   <div className="text-[10px] text-zinc-500">Telegram · simulated — no real message sent</div>
                 </div>
               </div>
-              <div className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-zinc-800/80 px-3 py-2 text-xs leading-relaxed text-zinc-100">
-                {`🚨 Crash report: cosmo-portfolio — Vercel deployment failed
+              <div className="whitespace-pre-wrap break-words rounded-xl rounded-tl-sm bg-white/[0.05] px-3 py-2 text-xs leading-relaxed text-zinc-100 ring-1 ring-white/[0.06]">
+                {`Crash report: cosmo-portfolio — Vercel deployment failed
 Deployment: dpl_demo_crash
 
 Likely cause: package.json is missing the "react" dependency, so Vite fails during transform and the build exits with code 1.
@@ -503,13 +540,14 @@ Log tail:
 Error: Cannot find module 'react' …`}
               </div>
               {telegram.applied || fixApplied ? (
-                <p className="mt-2 rounded-lg border border-emerald-800 bg-emerald-950/40 px-2 py-1.5 text-xs text-emerald-200">
-                  ✅ Fix applied{automation === 'pr' ? ' — PR #42 is ready to merge' : ' — committed to main'}. Vercel is rebuilding.
+                <p className="mt-2 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] px-2 py-1.5 text-xs text-emerald-200">
+                  <span className="inline-flex items-center gap-1.5"><Check size={13} strokeWidth={1.75} aria-hidden="true" /> Fix applied{automation === 'pr' ? ' — PR #42 is ready to merge' : ' — committed to main'}. Vercel is rebuilding.</span>
                 </p>
               ) : (
                 <div className="mt-2 flex gap-1.5">
-                  <button type="button" className="btn-primary !px-2.5 !py-1 text-xs" onClick={applyFix}>
-                    ✅ Apply fix
+                  <button type="button" className="btn-primary !px-2.5 !py-1.5 text-xs" onClick={applyFix}>
+                    <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+                    Apply fix
                   </button>
                   <button
                     type="button"
@@ -533,7 +571,8 @@ Error: Cannot find module 'react' …`}
               {telegram ? ' — the crash card above is what a real deployment.error sends to Telegram instantly.' : ' — then press “Simulate Vercel crash” to see the instant Telegram alert + propose-fix flow.'}
             </p>
             <button type="button" className="btn-ghost mt-2 w-full md:hidden" onClick={onExit}>
-              ← Exit demo
+              <LogOut size={14} strokeWidth={1.75} aria-hidden="true" />
+              Exit demo
             </button>
           </section>
         </div>

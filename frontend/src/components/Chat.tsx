@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { AlertTriangle, ArrowUp, Check, Columns2, Copy, Trophy } from 'lucide-react'
 import { api, isOwnerSession } from '../api'
 import type { ArenaResult, ChatMsg, WorkspaceMode } from '../types'
 import DiffViewer from './DiffViewer'
+import AppSupervisorLogo from './AppSupervisorLogo'
 
 interface OptimisticMsg { id: string; content: string }
 
@@ -18,8 +20,142 @@ const GENERAL_EXAMPLES = [
   'Explain database indexes like I am a junior dev',
 ]
 
-export default function Chat({ messages, pendingFix, refresh, mode = 'studio' }: {
-  messages: ChatMsg[]; pendingFix: boolean; refresh: () => void; mode?: WorkspaceMode
+/* ---------------- lightweight markdown (safe: React nodes only, no innerHTML) ---------------- */
+
+const KEYWORDS = /\b(const|let|var|function|return|import|from|export|default|if|else|for|while|class|interface|type|async|await|new|try|catch|throw|switch|case|break|continue|def|print|True|False|None|public|private|static|void|int|string|bool)\b/
+const CODE_TOKEN = /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(const|let|var|function|return|import|from|export|default|if|else|for|while|class|interface|type|async|await|new|try|catch|throw|switch|case|break|continue|def|print|True|False|None|public|private|static|void|int|string|bool)\b|\b(\d+(?:\.\d+)?)\b/g
+
+function highlightCode(code: string): ReactNode[] {
+  const out: ReactNode[] = []
+  let last = 0
+  let m: RegExpExecArray | null
+  let k = 0
+  CODE_TOKEN.lastIndex = 0
+  while ((m = CODE_TOKEN.exec(code))) {
+    if (m.index > last) out.push(code.slice(last, m.index))
+    const cls = m[1] ? 'italic text-zinc-600' : m[2] ? 'text-emerald-300/90' : m[3] ? 'text-cyan-300' : 'text-amber-200/90'
+    if (!m[1] && KEYWORDS.test(m[0]) && !m[2]) out.push(<span key={k++} className="text-cyan-300">{m[0]}</span>)
+    else out.push(<span key={k++} className={cls}>{m[0]}</span>)
+    last = m.index + m[0].length
+  }
+  if (last < code.length) out.push(code.slice(last))
+  return out
+}
+
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(code)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch { /* clipboard unavailable */ }
+  }
+  return (
+    <div className="group/code my-2.5 overflow-hidden rounded-xl border border-white/[0.07] bg-black/50">
+      <div className="flex items-center justify-between border-b border-white/[0.07] px-3 py-1.5">
+        <span className="font-mono text-[10px] uppercase tracking-wide text-zinc-500">{lang || 'code'}</span>
+        <button
+          type="button"
+          onClick={copy}
+          aria-label="Copy code"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-400 transition duration-150 hover:bg-white/[0.06] hover:text-zinc-100"
+        >
+          {copied ? <Check size={13} strokeWidth={1.75} className="text-emerald-400" aria-hidden="true" /> : <Copy size={13} strokeWidth={1.75} aria-hidden="true" />}
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-zinc-300">{highlightCode(code)}</pre>
+    </div>
+  )
+}
+
+function renderInline(text: string, keyPrefix: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g)
+  return parts.map((part, i) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
+      return <strong key={`${keyPrefix}-${i}`} className="font-semibold text-zinc-50">{part.slice(2, -2)}</strong>
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 1) {
+      return (
+        <code key={`${keyPrefix}-${i}`} className="rounded-md border border-white/[0.07] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[0.85em] text-emerald-200">
+          {part.slice(1, -1)}
+        </code>
+      )
+    }
+    return <span key={`${keyPrefix}-${i}`}>{part}</span>
+  })
+}
+
+function Markdown({ text }: { text: string }) {
+  const lines = text.split('\n')
+  const blocks: ReactNode[] = []
+  let i = 0
+  let key = 0
+  while (i < lines.length) {
+    const line = lines[i]
+    const fence = line.match(/^```([\w+-]*)\s*$/)
+    if (fence) {
+      const buf: string[] = []
+      i++
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) { buf.push(lines[i]); i++ }
+      i++ // closing fence (or EOF)
+      blocks.push(<CodeBlock key={key++} lang={fence[1] || ''} code={buf.join('\n')} />)
+      continue
+    }
+    if (/^\s*$/.test(line)) { i++; continue }
+    const heading = line.match(/^(#{1,4})\s+(.*)$/)
+    if (heading) {
+      blocks.push(
+        <div key={key++} className="mt-3 mb-1 text-[15px] font-semibold tracking-[-0.01em] text-zinc-50">
+          {renderInline(heading[2], `h${key}`)}
+        </div>,
+      )
+      i++
+      continue
+    }
+    if (/^\s*([-*••])\s+/.test(line) || /^\s*\d+[.)]\s+/.test(line)) {
+      const ordered = /^\s*\d+[.)]\s+/.test(line)
+      const items: string[] = []
+      while (i < lines.length && (/^\s*([-*•])\s+/.test(lines[i]) || /^\s*\d+[.)]\s+/.test(lines[i]))) {
+        items.push(lines[i].replace(/^\s*([-*•]|\d+[.)])\s+/, ''))
+        i++
+      }
+      const ListTag = ordered ? 'ol' : 'ul'
+      blocks.push(
+        <ListTag key={key++} className={`space-y-1 pl-5 text-sm leading-6 text-zinc-300 ${ordered ? 'list-decimal' : 'list-disc'} marker:text-zinc-600`}>
+          {items.map((item, li) => <li key={li}>{renderInline(item, `li${key}-${li}`)}</li>)}
+        </ListTag>,
+      )
+      continue
+    }
+    // paragraph: gather until blank line / heading / list / fence
+    const buf: string[] = [line]
+    i++
+    while (
+      i < lines.length && !/^\s*$/.test(lines[i]) && !/^```/.test(lines[i]) &&
+      !/^#{1,4}\s+/.test(lines[i]) && !/^\s*([-*•])\s+/.test(lines[i]) && !/^\s*\d+[.)]\s+/.test(lines[i])
+    ) {
+      buf.push(lines[i]); i++
+    }
+    blocks.push(
+      <p key={key++} className="whitespace-pre-wrap break-words text-sm leading-6 text-zinc-300">
+        {renderInline(buf.join('\n'), `p${key}`)}
+      </p>,
+    )
+  }
+  return <div className="space-y-2">{blocks}</div>
+}
+
+/* ---------------- chat ---------------- */
+
+export default function Chat({ messages, pendingFix, refresh, mode = 'studio', arenaMode: arenaProp, onArenaModeChange }: {
+  messages: ChatMsg[]
+  pendingFix: boolean
+  refresh: () => void
+  mode?: WorkspaceMode
+  arenaMode?: boolean
+  onArenaModeChange?: (on: boolean) => void
 }) {
   const examples = mode === 'general' ? GENERAL_EXAMPLES : STUDIO_EXAMPLES
   const [text, setText] = useState('')
@@ -27,7 +163,9 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio' }:
   const [fixing, setFixing] = useState(false)
   const [err, setErr] = useState('')
   const [optimistic, setOptimistic] = useState<OptimisticMsg | null>(null)
-  const [arenaMode, setArenaMode] = useState(false)
+  const [arenaInternal, setArenaInternal] = useState(false)
+  const arenaMode = arenaProp ?? arenaInternal
+  const setArenaMode = (v: boolean) => { setArenaInternal(v); onArenaModeChange?.(v) }
   const [arena, setArena] = useState<ArenaResult | null>(null)
   const [winner, setWinner] = useState<'a' | 'b' | null>(null)
   const end = useRef<HTMLDivElement>(null)
@@ -80,21 +218,22 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio' }:
     : messages
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-[#09090b]">
       <div className="min-h-0 flex-1 overflow-y-auto" role="log" aria-label="Conversation">
-        <div className="mx-auto w-full max-w-3xl space-y-4 p-4">
+        <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6">
           {shown.length === 0 && (
-            <div className="mx-auto mt-14 max-w-md text-center">
-              <p className="text-sm font-medium text-zinc-300">{mode === 'general' ? 'What is on your mind?' : 'What should the agent do?'}</p>
-              <p className="mt-1 text-xs leading-relaxed text-zinc-500">
+            <div className="mx-auto mt-16 max-w-md text-center">
+              <div className="mb-4 flex justify-center"><AppSupervisorLogo size={44} /></div>
+              <p className="text-base font-medium tracking-[-0.01em] text-zinc-100">{mode === 'general' ? 'What is on your mind?' : 'What should the agent do?'}</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-zinc-500">
                 {mode === 'general'
                   ? <>General Chat needs no repo — brainstorm, plan architecture, or ask anything. Turn on <span className="text-zinc-300">Arena</span> to run the same prompt on two models side by side.</>
                   : 'Ask in plain words — it can inspect repos, run audits, explain failed builds, and open fix PRs. Or tap an example.'}
               </p>
-              <div className="mt-4 flex flex-col gap-2">
+              <div className="mt-5 flex flex-col gap-2">
                 {examples.map((ex) => (
                   <button key={ex} type="button" onClick={() => pickExample(ex)}
-                    className="rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-left text-sm text-zinc-300 transition hover:border-emerald-700 hover:text-zinc-100">
+                    className="rounded-full border border-white/[0.07] bg-white/[0.02] px-4 py-2 text-left text-[13px] text-zinc-400 transition duration-150 hover:bg-white/[0.04] hover:text-zinc-100">
                     {ex}
                   </button>
                 ))}
@@ -102,41 +241,50 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio' }:
             </div>
           )}
           {shown.map((m) => m.role === 'alert' ? (
-            <div key={m.id} role="alert" className="animate-msg rounded-xl border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-200">{m.content}</div>
+            <div key={m.id} role="alert" className="animate-msg flex items-start gap-2.5 rounded-xl border border-red-500/20 bg-red-500/[0.06] px-3.5 py-2.5 text-sm text-red-200">
+              <AlertTriangle size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span className="whitespace-pre-wrap break-words">{m.content}</span>
+            </div>
+          ) : m.role === 'user' ? (
+            <div key={m.id} className="animate-msg flex justify-end">
+              <div className="max-w-[85%] rounded-[22px] bg-white/[0.06] px-4 py-2.5 ring-1 ring-white/[0.07]">
+                <div className="whitespace-pre-wrap break-words text-sm leading-6 text-zinc-100">{m.content}</div>
+              </div>
+            </div>
           ) : (
-            <div key={m.id} className={`animate-msg flex ${m.role === 'user' ? 'justify-end' : ''}`}>
-              <div className={`max-w-[92%] px-3.5 py-2.5 text-sm shadow-sm sm:max-w-[80%] ${
-                m.role === 'user'
-                  ? 'rounded-2xl rounded-br-md bg-emerald-600 text-white shadow-emerald-950/40'
-                  : 'rounded-2xl rounded-bl-md bg-zinc-900 text-zinc-100 ring-1 ring-zinc-800'}`}>
-                <div className="whitespace-pre-wrap break-words">{m.content}</div>
+            <div key={m.id} className="animate-msg flex gap-3">
+              <AppSupervisorLogo size={26} className="mt-0.5" />
+              <div className="min-w-0 flex-1">
+                <Markdown text={m.content} />
                 {m.meta?.diffs && m.meta.diffs.length > 0 && <DiffViewer files={m.meta.diffs} />}
-                <div className={`mt-1.5 text-[10px] font-medium uppercase tracking-wide ${m.role === 'user' ? 'text-emerald-100/70' : 'text-zinc-500'}`}>
-                  {m.role === 'user' ? 'You' : 'Agent'} · {m.source}
+                <div className="mt-2 text-[11px] font-medium uppercase tracking-wide text-zinc-600">
+                  Agent · {m.source}
                 </div>
               </div>
             </div>
           ))}
           {arena && (
             <section aria-label="Arena compare results" className="animate-msg space-y-2">
-              <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Arena compare — {arena.prompt.length > 60 ? arena.prompt.slice(0, 60) + '…' : arena.prompt}</p>
+              <p className="text-[11px] font-medium uppercase tracking-wide text-zinc-500">Arena compare — {arena.prompt.length > 60 ? arena.prompt.slice(0, 60) + '…' : arena.prompt}</p>
               <div className="grid gap-3 md:grid-cols-2">
                 {(['a', 'b'] as const).map((side) => {
                   const r = arena[side]
                   const isWin = winner === side
                   return (
-                    <div key={side} className={`rounded-2xl border p-3 text-sm shadow-sm ${
-                      isWin ? 'border-emerald-600 bg-emerald-950/30 ring-1 ring-emerald-600' : 'border-zinc-800 bg-zinc-900 text-zinc-100'}`}>
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <div key={side} className={`rounded-2xl border bg-[#0c0c0f] p-4 text-sm shadow-sm transition duration-150 ${
+                      isWin ? 'border-emerald-500/40 ring-1 ring-emerald-500/30' : 'border-white/[0.07]'}`}>
+                      <div className="mb-2 flex items-center justify-between gap-2">
                         <span className="min-w-0 truncate font-mono text-xs text-zinc-400">{r.label} · {r.model}</span>
-                        <span className="shrink-0 text-[11px] text-zinc-500">{r.ms}ms</span>
+                        <span className="shrink-0 text-[11px] text-zinc-600">{r.ms}ms</span>
                       </div>
                       {r.error
                         ? <p className="text-xs leading-relaxed text-red-300">{r.error}</p>
-                        : <div className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words">{r.reply || '(empty response)'}</div>}
+                        : <div className="max-h-80 overflow-y-auto pr-1"><Markdown text={r.reply || '(empty response)'} /></div>}
                       <button type="button" disabled={!!r.error || isWin} onClick={() => pickWinner(side)}
-                        className="mt-2.5 rounded-lg border border-zinc-700 px-2.5 py-1 text-xs text-zinc-200 transition hover:border-emerald-600 hover:text-emerald-300 disabled:cursor-default disabled:opacity-60">
-                        {isWin ? '🏆 Winner (saved as coder model)' : 'Pick winner'}
+                        className="btn-ghost mt-3 !px-2.5 !py-1.5 text-xs disabled:cursor-default disabled:opacity-80">
+                        {isWin
+                          ? <><Trophy size={14} strokeWidth={1.75} className="text-emerald-400" aria-hidden="true" /> Winner (saved as coder model)</>
+                          : 'Pick winner'}
                       </button>
                     </div>
                   )
@@ -145,38 +293,54 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio' }:
             </section>
           )}
           {mode === 'studio' && pendingFix && lastAssistant && (
-            <div className="animate-msg rounded-xl border border-amber-800 bg-amber-950/30 p-3 text-sm">
-              A proposed fix is waiting.
-              <button className="btn-primary ml-3" disabled={fixing} onClick={applyFix}>{fixing ? 'Committing...' : 'Apply fix (1-click commit)'}</button>
+            <div className="animate-msg flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-2.5 text-sm text-amber-100">
+              <span>A proposed fix is waiting.</span>
+              <button className="btn-primary !px-3 !py-1.5 text-xs" disabled={fixing} onClick={applyFix}>{fixing ? 'Committing…' : 'Apply fix (1-click commit)'}</button>
             </div>
           )}
-          {err && <div role="alert" className="rounded-xl border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-200">{err} <button className="ml-2 underline" onClick={() => setErr('')}>dismiss</button></div>}
+          {err && <div role="alert" className="animate-msg rounded-xl border border-red-500/20 bg-red-500/[0.06] px-3.5 py-2.5 text-sm text-red-200">{err} <button className="ml-2 underline" onClick={() => setErr('')}>dismiss</button></div>}
           {busy && (
-            <div className="animate-msg inline-flex items-center gap-2 rounded-2xl rounded-bl-md bg-zinc-900 px-3.5 py-2.5 text-sm text-zinc-400 ring-1 ring-zinc-800" aria-live="polite">
+            <div className="animate-msg flex items-center gap-3" aria-live="polite">
+              <AppSupervisorLogo size={26} />
               <span className="flex gap-1" aria-hidden="true">
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.15s' }} />
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.3s' }} />
               </span>
-              <span>{arenaMode && mode === 'general' ? 'Running both models…' : mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
+              <span className="text-sm text-zinc-500">{arenaMode && mode === 'general' ? 'Running both models…' : mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
             </div>
           )}
           <div ref={end} />
         </div>
       </div>
-      <div className="border-t border-zinc-800 bg-zinc-950/70 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-3xl items-end gap-2 p-3">
-          <label htmlFor="chat-input" className="sr-only">Message the agent</label>
-          <textarea id="chat-input" ref={inputRef} className="input min-w-0 resize-none" rows={2} placeholder={mode === 'general' ? 'Ask anything…  (Enter to send, Shift+Enter for a new line)' : 'Tell the agent what to build or fix in this repo…  (Enter to send, Shift+Enter for a new line)'} value={text}
-            onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
-          {mode === 'general' && (
-            <label className={`flex shrink-0 cursor-pointer items-center gap-1.5 self-center rounded-lg border px-2 py-1.5 text-xs transition ${arenaMode ? 'border-emerald-600 text-emerald-300' : 'border-zinc-800 text-zinc-400 hover:text-zinc-200'}`}
-              title="Arena Compare: run this prompt on two models side by side">
-              <input type="checkbox" className="accent-emerald-500" checked={arenaMode} onChange={(e) => setArenaMode(e.target.checked)} aria-label="Arena compare mode" />
-              Arena
-            </label>
-          )}
-          <button className="btn-primary shrink-0" disabled={busy || !text.trim()} onClick={send} aria-label="Send message">{arenaMode && mode === 'general' ? 'Compare' : 'Send'}</button>
+      {/* Floating composer */}
+      <div className="px-3 pb-3 pt-1 sm:px-4 sm:pb-4">
+        <div className="mx-auto w-full max-w-3xl">
+          <div className="flex items-end gap-2 rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-2 shadow-pop transition duration-150 focus-within:border-emerald-500/30">
+            <label htmlFor="chat-input" className="sr-only">Message the agent</label>
+            <textarea id="chat-input" ref={inputRef} className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-zinc-100 outline-none placeholder:text-zinc-600" rows={2} placeholder={mode === 'general' ? 'Ask anything…' : 'Tell the agent what to build or fix in this repo…'} value={text}
+              onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
+            {mode === 'general' && (
+              <button
+                type="button"
+                aria-pressed={arenaMode}
+                aria-label="Arena compare mode"
+                title="Arena Compare: run this prompt on two models side by side"
+                onClick={() => setArenaMode(!arenaMode)}
+                className={`mb-0.5 inline-flex shrink-0 items-center gap-1.5 self-center rounded-full border px-2.5 py-1.5 text-xs transition duration-150 ${
+                  arenaMode ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-white/[0.07] text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
+                }`}
+              >
+                <Columns2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                Arena
+              </button>
+            )}
+            <button className="btn-primary mb-0.5 h-9 shrink-0 !rounded-xl !px-3.5" disabled={busy || !text.trim()} onClick={send} aria-label="Send message">
+              <ArrowUp size={16} strokeWidth={1.75} aria-hidden="true" />
+              <span className="hidden sm:inline">{arenaMode && mode === 'general' ? 'Compare' : 'Send'}</span>
+            </button>
+          </div>
+          <p className="mt-1.5 text-center text-[11px] text-zinc-600">Enter to send · Shift+Enter for a new line</p>
         </div>
       </div>
     </div>
