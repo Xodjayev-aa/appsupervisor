@@ -99,6 +99,33 @@ export interface ArenaSide {
   error: string | null
 }
 
+export type WorkspaceMode = 'general' | 'studio'
+export type AutomationMode = 'pr' | 'auto'
+
+export interface GithubRepo {
+  full_name: string
+  name: string
+  private: boolean
+  default_branch: string
+  pushed_at?: string | null
+  html_url?: string | null
+  language?: string | null
+  description?: string | null
+}
+
+export interface VercelLogs {
+  deployment_id: string | null
+  state?: string | null
+  url?: string | null
+  logs: string
+}
+
+export interface VercelActionResult {
+  id?: string | null
+  url?: string | null
+  state?: string | null
+}
+
 export interface ArenaResult {
   prompt: string
   a: ArenaSide

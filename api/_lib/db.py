@@ -10,6 +10,8 @@ PLAIN_KEYS = {
     "ai_base_url", "planner_model", "coder_model", "telegram_user_id",
     "vercel_team_id", "active_project_id", "pending_fix", "mail_from",
     "resend_from_email", "owner_email",
+    # JSON map {project_id: "pr" | "auto"} — per-repo Coding Studio automation mode.
+    "automation_modes",
 }
 ALL_KEYS = SECRET_KEYS | PLAIN_KEYS
 

@@ -26,6 +26,34 @@ async def get_repo(token: str, repo: str) -> dict:
     return await gh(token, "GET", f"/repos/{repo}")
 
 
+async def list_repos(token: str, limit: int = 100) -> list[dict]:
+    """All repos visible to the saved token (for the Coding Studio repo picker)."""
+    rows = await gh(token, "GET", "/user/repos",
+                    params={"per_page": str(min(limit, 100)), "sort": "updated", "type": "owner"})
+    out = []
+    for r in rows or []:
+        out.append({"full_name": r.get("full_name"), "name": r.get("name"),
+                    "private": bool(r.get("private")), "default_branch": r.get("default_branch"),
+                    "pushed_at": r.get("pushed_at"), "html_url": r.get("html_url"),
+                    "language": r.get("language"), "description": r.get("description")})
+    return out
+
+
+async def create_pull_request(token: str, repo: str, title: str, head: str, base: str | None = None) -> dict:
+    """Open a ready-to-merge PR from `head` into the default branch. Returns slim PR info."""
+    base = base or await default_branch(token, repo)
+    pr = await gh(token, "POST", f"/repos/{repo}/pulls",
+                  json={"title": title, "head": head, "base": base,
+                        "body": "Opened by AppSupervisor Coding Studio (PR Mode). Review the diff, then merge when ready."})
+    return {"number": pr.get("number"), "html_url": pr.get("html_url"), "state": pr.get("state"),
+            "title": pr.get("title"), "head": head, "base": base}
+
+
+async def merge_pull_request(token: str, repo: str, number: int, method: str = "merge") -> dict:
+    """Merge an open PR (used by Auto-Merge flows that go through a branch)."""
+    return await gh(token, "PUT", f"/repos/{repo}/pulls/{number}/merge", json={"merge_method": method})
+
+
 async def list_commits(token: str, repo: str, limit: int = 10) -> list[dict]:
     rows = await gh(token, "GET", f"/repos/{repo}/commits", params={"per_page": str(limit)})
     out = []

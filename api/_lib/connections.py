@@ -35,12 +35,17 @@ PRESETS = [
              "the fast trained dev model: 20B at ~1,000 tok/s with tool calling and 131K "
              "context. Great for audits, triage, and quick fixes; lighter on huge codegen "
              "than Trained Dev (the 120B)."},
-    {"id": "gemini", "name": "Google AI Studio / Gemini (Free)",
+    {"id": "gemini", "name": "Google AI Studio · gemini-2.5-flash (Free)",
      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-     "planner_model": "gemini-2.5-flash", "coder_model": "gemini-2.5-pro"},
-    {"id": "openrouter", "name": "OpenRouter (Free Coding Models)", "base_url": "https://openrouter.ai/api/v1",
+     "planner_model": "gemini-2.5-flash", "coder_model": "gemini-2.5-flash",
+     "note": "Real model: gemini-2.5-flash on Google AI Studio's free tier (OpenAI-compatible "
+             "endpoint) — fast, large context, strong tool calling for the planner/coder loop."},
+    {"id": "openrouter", "name": "OpenRouter Free Coder · qwen/qwen-2.5-coder-32b-instruct:free",
+     "base_url": "https://openrouter.ai/api/v1",
      "planner_model": "meta-llama/llama-3.3-70b-instruct:free",
-     "coder_model": "qwen/qwen-2.5-coder-32b-instruct:free"},
+     "coder_model": "qwen/qwen-2.5-coder-32b-instruct:free",
+     "note": "Coder model: qwen/qwen-2.5-coder-32b-instruct:free — Qwen's code-trained model, "
+             "free on OpenRouter. The Llama 3.3 70B planner drives tools; Qwen writes the code."},
 ]
 
 

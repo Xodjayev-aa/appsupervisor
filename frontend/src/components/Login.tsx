@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { api, clearToken, setToken } from '../api'
+import AppSupervisorLogo from './AppSupervisorLogo'
 
 type Mode = 'code' | 'owner'
 type Step = 'email' | 'code'
 
-export default function Login({ onDone }: { onDone: () => void }) {
+export default function Login({ onDone, onDemo }: { onDone: () => void; onDemo?: () => void }) {
   // Invited people arrive from the email button link: ?email=...&step=code
   const [params] = useState(() => new URLSearchParams(window.location.search))
   const prefilledEmail = params.get('email') || ''
@@ -64,10 +65,7 @@ export default function Login({ onDone }: { onDone: () => void }) {
     <div className="grid min-h-full place-items-center p-4">
       <main className="animate-pop w-full max-w-sm rounded-2xl border border-zinc-800 bg-zinc-900/70 p-6 shadow-2xl shadow-black/50 backdrop-blur">
         <div className="flex flex-col items-center text-center">
-          <svg width="44" height="44" viewBox="0 0 512 512" aria-hidden="true" className="mb-3">
-            <circle cx="256" cy="256" r="190" fill="none" stroke="#10b981" strokeWidth="42" />
-            <path d="M168 260 l64 64 l116 -140" fill="none" stroke="#10b981" strokeWidth="52" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          <AppSupervisorLogo size={56} className="mb-3" />
           <h1 className="text-lg font-semibold tracking-tight">Sign in to AppSupervisor</h1>
           <p className="mt-1 text-xs leading-relaxed text-zinc-500">
             {mode === 'owner'
@@ -141,6 +139,21 @@ export default function Login({ onDone }: { onDone: () => void }) {
               </button>
             </div>
           </>
+        )}
+
+        {onDemo && (
+          <div className="mt-5 border-t border-zinc-800 pt-4">
+            <button
+              type="button"
+              className="btn-ghost w-full !border-cyan-800 !text-cyan-200 hover:!border-cyan-500"
+              onClick={onDemo}
+            >
+              🎮 Launch Interactive Demo — no API keys needed
+            </button>
+            <p className="mt-1.5 text-center text-[11px] leading-relaxed text-zinc-600">
+              Simulated repos, a failed Vercel build, and the crash → Telegram fix flow, entirely in your browser.
+            </p>
+          </div>
         )}
 
         {note && <div aria-live="polite" className="mt-3 rounded-md border border-emerald-800 bg-emerald-950/40 px-3 py-2 text-xs text-emerald-200">{note}</div>}

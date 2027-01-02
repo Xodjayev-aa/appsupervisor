@@ -1,17 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, isOwnerSession } from '../api'
-import type { ArenaResult, ChatMsg } from '../types'
+import type { ArenaResult, ChatMsg, WorkspaceMode } from '../types'
 import DiffViewer from './DiffViewer'
 
 interface OptimisticMsg { id: string; content: string }
 
-const EXAMPLES = [
+const STUDIO_EXAMPLES = [
+  'Why did my latest Vercel build fail? Propose a fix',
   'Audit the active app and tell me what to fix',
+  'Add a dark-mode paragraph to the active repo',
   'List the files in the active repo',
-  'Create a new GitHub repo called my-app with a Tailwind + Python starter',
 ]
 
-export default function Chat({ messages, pendingFix, refresh }: { messages: ChatMsg[]; pendingFix: boolean; refresh: () => void }) {
+const GENERAL_EXAMPLES = [
+  'Brainstorm a pitch for my hackathon project',
+  'How would you design a 24-hour status digest for my apps?',
+  'Explain database indexes like I am a junior dev',
+]
+
+export default function Chat({ messages, pendingFix, refresh, mode = 'studio' }: {
+  messages: ChatMsg[]; pendingFix: boolean; refresh: () => void; mode?: WorkspaceMode
+}) {
+  const examples = mode === 'general' ? GENERAL_EXAMPLES : STUDIO_EXAMPLES
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [fixing, setFixing] = useState(false)
@@ -28,13 +38,14 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
   useEffect(() => { if (serverHasOptimistic) setOptimistic(null) }, [serverHasOptimistic])
 
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages.length, busy, optimistic, arena])
+  useEffect(() => { if (mode === 'studio') setArenaMode(false) }, [mode])
 
   const send = async () => {
     const m = text.trim()
     if (!m || busy) return
     setText(''); setErr(''); setBusy(true)
     setOptimistic({ id: `local-${Date.now()}`, content: m })
-    if (arenaMode) {
+    if (arenaMode && mode === 'general') {
       try {
         setArena(await api.arena(m)); setWinner(null)
       } catch (e: any) {
@@ -44,7 +55,7 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
       return
     }
     try {
-      await api.chat(m)
+      await api.chat(m, mode)
     } catch (e: any) {
       setErr(e.message); setText(m); setOptimistic(null)
     }
@@ -74,13 +85,14 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
         <div className="mx-auto w-full max-w-3xl space-y-4 p-4">
           {shown.length === 0 && (
             <div className="mx-auto mt-14 max-w-md text-center">
-              <p className="text-sm font-medium text-zinc-300">What should the agent do?</p>
+              <p className="text-sm font-medium text-zinc-300">{mode === 'general' ? 'What is on your mind?' : 'What should the agent do?'}</p>
               <p className="mt-1 text-xs leading-relaxed text-zinc-500">
-                Ask in plain words — it can inspect repos, run audits, propose fixes, and create new apps.
-                Or tap an example. Turn on <span className="text-zinc-300">Arena</span> to compare two AI models side by side.
+                {mode === 'general'
+                  ? <>General Chat needs no repo — brainstorm, plan architecture, or ask anything. Turn on <span className="text-zinc-300">Arena</span> to run the same prompt on two models side by side.</>
+                  : 'Ask in plain words — it can inspect repos, run audits, explain failed builds, and open fix PRs. Or tap an example.'}
               </p>
               <div className="mt-4 flex flex-col gap-2">
-                {EXAMPLES.map((ex) => (
+                {examples.map((ex) => (
                   <button key={ex} type="button" onClick={() => pickExample(ex)}
                     className="rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-left text-sm text-zinc-300 transition hover:border-emerald-700 hover:text-zinc-100">
                     {ex}
@@ -132,7 +144,7 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
               </div>
             </section>
           )}
-          {pendingFix && lastAssistant && (
+          {mode === 'studio' && pendingFix && lastAssistant && (
             <div className="animate-msg rounded-xl border border-amber-800 bg-amber-950/30 p-3 text-sm">
               A proposed fix is waiting.
               <button className="btn-primary ml-3" disabled={fixing} onClick={applyFix}>{fixing ? 'Committing...' : 'Apply fix (1-click commit)'}</button>
@@ -146,7 +158,7 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.15s' }} />
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.3s' }} />
               </span>
-              <span>{arenaMode ? 'Running both models…' : 'Agent working…'}</span>
+              <span>{arenaMode && mode === 'general' ? 'Running both models…' : mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
             </div>
           )}
           <div ref={end} />
@@ -155,14 +167,16 @@ export default function Chat({ messages, pendingFix, refresh }: { messages: Chat
       <div className="border-t border-zinc-800 bg-zinc-950/70 backdrop-blur">
         <div className="mx-auto flex w-full max-w-3xl items-end gap-2 p-3">
           <label htmlFor="chat-input" className="sr-only">Message the agent</label>
-          <textarea id="chat-input" ref={inputRef} className="input min-w-0 resize-none" rows={2} placeholder="Tell the agent what to do…  (Enter to send, Shift+Enter for a new line)" value={text}
+          <textarea id="chat-input" ref={inputRef} className="input min-w-0 resize-none" rows={2} placeholder={mode === 'general' ? 'Ask anything…  (Enter to send, Shift+Enter for a new line)' : 'Tell the agent what to build or fix in this repo…  (Enter to send, Shift+Enter for a new line)'} value={text}
             onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
-          <label className={`flex shrink-0 cursor-pointer items-center gap-1.5 self-center rounded-lg border px-2 py-1.5 text-xs transition ${arenaMode ? 'border-emerald-600 text-emerald-300' : 'border-zinc-800 text-zinc-400 hover:text-zinc-200'}`}
-            title="Arena Compare: run this prompt on two models side by side">
-            <input type="checkbox" className="accent-emerald-500" checked={arenaMode} onChange={(e) => setArenaMode(e.target.checked)} aria-label="Arena compare mode" />
-            Arena
-          </label>
-          <button className="btn-primary shrink-0" disabled={busy || !text.trim()} onClick={send} aria-label="Send message">{arenaMode ? 'Compare' : 'Send'}</button>
+          {mode === 'general' && (
+            <label className={`flex shrink-0 cursor-pointer items-center gap-1.5 self-center rounded-lg border px-2 py-1.5 text-xs transition ${arenaMode ? 'border-emerald-600 text-emerald-300' : 'border-zinc-800 text-zinc-400 hover:text-zinc-200'}`}
+              title="Arena Compare: run this prompt on two models side by side">
+              <input type="checkbox" className="accent-emerald-500" checked={arenaMode} onChange={(e) => setArenaMode(e.target.checked)} aria-label="Arena compare mode" />
+              Arena
+            </label>
+          )}
+          <button className="btn-primary shrink-0" disabled={busy || !text.trim()} onClick={send} aria-label="Send message">{arenaMode && mode === 'general' ? 'Compare' : 'Send'}</button>
         </div>
       </div>
     </div>

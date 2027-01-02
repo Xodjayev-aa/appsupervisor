@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { api, isOwnerSession } from '../api'
-import type { Audit, Deployment, Monitor, Project } from '../types'
+import type { Audit, Deployment, Monitor, Project, WorkspaceMode } from '../types'
+import VercelPanel from './VercelPanel'
 
-export default function Inspector({ project, onAudited }: { project?: Project; onAudited: () => void }) {
+export default function Inspector({ project, onAudited, mode = 'studio' }: { project?: Project; onAudited: () => void; mode?: WorkspaceMode }) {
   const [audit, setAudit] = useState<Audit | null>(null)
   const [deployments, setDeployments] = useState<Deployment[] | null>(null)
   const [monitors, setMonitors] = useState<Monitor[] | null>(null)
@@ -35,6 +36,7 @@ export default function Inspector({ project, onAudited }: { project?: Project; o
 
   return (
     <div className="h-full space-y-3 overflow-y-auto p-3 text-sm">
+      {mode === 'studio' && <VercelPanel project={project} />}
       <section className="card" aria-label="Active app">
         <h2 className="truncate font-semibold">{project.name}</h2>
         {project.github_repo && <div className="break-words font-mono text-xs text-zinc-500">{project.github_repo}</div>}
@@ -70,6 +72,9 @@ export default function Inspector({ project, onAudited }: { project?: Project; o
             </button>
             <button className="btn-ghost" disabled={!!busy} onClick={() => run('uphook', async () => { await api.uptimeWebhook(); setNote('UptimeRobot alert webhook registered.') })}>
               Register Uptime webhook
+            </button>
+            <button className="btn-ghost" disabled={!!busy} onClick={() => run('vhook', async () => { await api.vercelWebhookSetup(); setNote('Vercel deployment.error webhook registered — failed builds now trigger instant crash triage on Telegram.') })}>
+              Register Vercel crash webhook
             </button>
           </div>
         )}

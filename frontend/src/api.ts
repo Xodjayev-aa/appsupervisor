@@ -1,4 +1,4 @@
-import type { AccessUser, ArenaResult, Audit, ChatMsg, Deployment, InviteResult, Monitor, Project, SettingField } from './types'
+import type { AccessUser, ArenaResult, Audit, AutomationMode, ChatMsg, Deployment, GithubRepo, InviteResult, Monitor, Project, SettingField, VercelActionResult, VercelLogs, WorkspaceMode } from './types'
 
 const TIMEOUT_MS = 60_000
 const KEY = 'appsupervisor.token'
@@ -42,16 +42,23 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
 }
 
 export const api = {
-  state: () => req<{ projects: Project[]; active_project_id: string | null; pending_fix: boolean }>('GET', '/api/state'),
+  state: () => req<{ projects: Project[]; active_project_id: string | null; pending_fix: boolean; automation_modes?: Record<string, AutomationMode> }>('GET', '/api/state'),
   addProject: (p: Partial<Project>) => req<Project>('POST', '/api/projects', p),
   delProject: (id: string) => req('DELETE', `/api/projects/${id}`),
   setActive: (id: string) => req('PUT', `/api/active/${id}`),
   history: () => req<ChatMsg[]>('GET', '/api/history'),
-  chat: (message: string) => req<{ reply: string; pending_fix: boolean }>('POST', '/api/chat', { message }),
+  chat: (message: string, mode: WorkspaceMode = 'studio') => req<{ reply: string; pending_fix: boolean }>('POST', '/api/chat', { message, mode }),
   arena: (message: string) => req<ArenaResult>('POST', '/api/arena', { message }),
   commitFix: () => req<{ ok: boolean; message: string }>('POST', '/api/commit-fix'),
   audit: () => req<Audit>('POST', '/api/audit'),
-  deployments: () => req<Deployment[]>('GET', '/api/deployments'),
+  deployments: (pid?: string) => req<Deployment[]>('GET', `/api/deployments${pid ? `?pid=${encodeURIComponent(pid)}` : ''}`),
+  githubRepos: () => req<GithubRepo[]>('GET', '/api/github/repos'),
+  vercelLogs: (pid?: string, deploymentId?: string) => req<VercelLogs>('GET', `/api/vercel/logs${pid || deploymentId ? `?pid=${encodeURIComponent(pid || '')}${deploymentId ? `&deployment_id=${encodeURIComponent(deploymentId)}` : ''}` : ''}`),
+  vercelRedeploy: (pid?: string, deploymentId?: string) => req<VercelActionResult>('POST', '/api/vercel/redeploy', { pid: pid || null, deployment_id: deploymentId || null }),
+  vercelPromote: (deploymentId: string) => req<VercelActionResult>('POST', '/api/vercel/promote', { deployment_id: deploymentId }),
+  vercelRollback: (pid?: string, deploymentId?: string) => req<VercelActionResult>('POST', '/api/vercel/rollback', { pid: pid || null, deployment_id: deploymentId || null }),
+  vercelWebhookSetup: () => req<{ id?: string; url?: string }>('POST', '/api/vercel/register-webhook', {}),
+  setAutomationMode: (pid: string, mode: AutomationMode) => req('PUT', `/api/projects/${encodeURIComponent(pid)}/automation-mode`, { mode }),
   uptime: () => req<Monitor[]>('GET', '/api/uptime'),
   settings: () => req<Record<string, SettingField | { supabase: boolean }>>('GET', '/api/settings'),
   saveSettings: (b: Record<string, string | null>) => req('PUT', '/api/settings', b),
