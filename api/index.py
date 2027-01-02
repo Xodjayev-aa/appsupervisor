@@ -310,6 +310,52 @@ async def chat(body: ChatIn):
     return await agent.run_agent(body.message[:4000], "web", model_override=override)
 
 
+# ---------- public Judge Demo chat (no auth; in-memory rate limit; read-only sandbox) ----------
+class DemoChatIn(BaseModel):
+    message: str = ""
+    history: list = []
+    mode: str = "studio"
+    model: str | None = None  # optional composer Model-picker override
+    demo_repo: str | None = None
+    automation_mode: str | None = None
+
+
+_DEMO_HITS: dict[str, list[float]] = {}
+_DEMO_LIMIT = 20          # requests per IP per hour — protects the owner's free AI quota
+_DEMO_WINDOW = 3600.0
+_DEMO_MAX_CHARS = 1000
+
+
+def _demo_rate_limited(request: Request) -> bool:
+    """True when this IP already used its hourly demo budget; records the hit otherwise."""
+    ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if not ip:
+        ip = request.client.host if request.client else "unknown"
+    now = time.time()
+    hits = [t for t in _DEMO_HITS.get(ip, []) if now - t < _DEMO_WINDOW]
+    if len(hits) >= _DEMO_LIMIT:
+        _DEMO_HITS[ip] = hits
+        return True
+    hits.append(now)
+    _DEMO_HITS[ip] = hits
+    if len(_DEMO_HITS) > 1000:  # opportunistically drop fully-expired IPs so the dict stays bounded
+        for k in [k for k, v in _DEMO_HITS.items() if not any(now - t < _DEMO_WINDOW for t in v)]:
+            _DEMO_HITS.pop(k, None)
+    return False
+
+
+@app.post("/api/demo/chat")  # intentionally PUBLIC (no auth): judges chat with zero setup
+async def demo_chat(body: DemoChatIn, request: Request):
+    """Read-only demo sandbox over the server's Vault AI settings. Never exposes settings,
+    never passes tools — the LLM only sees simulated demo-repo context (agent.run_demo_chat)."""
+    if _demo_rate_limited(request):
+        raise HTTPException(429, "Demo rate limit reached (20 requests/hour per IP). Please wait a while — the local sandbox reply will be used meanwhile.")
+    mode = body.mode if body.mode in ("general", "studio") else "studio"
+    return await agent.run_demo_chat(
+        (body.message or "")[:_DEMO_MAX_CHARS], body.history or [], mode,
+        body.demo_repo, body.automation_mode, model_override=body.model or None)
+
+
 class ArenaIn(BaseModel):
     message: str
     model_a: str | None = None

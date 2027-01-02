@@ -1,4 +1,4 @@
-import type { AccessUser, ArenaResult, Audit, AutomationMode, ChatMsg, ChatResult, Deployment, GithubRepo, InviteResult, Monitor, Project, SettingField, VercelActionResult, VercelLogs, WorkspaceMode } from './types'
+import type { AccessUser, ArenaResult, Audit, AutomationMode, ChatMsg, ChatResult, DemoChatResult, Deployment, GithubRepo, InviteResult, Monitor, Project, SettingField, VercelActionResult, VercelLogs, WorkspaceMode } from './types'
 
 const TIMEOUT_MS = 60_000
 const KEY = 'appsupervisor.token'
@@ -48,6 +48,9 @@ export const api = {
   setActive: (id: string) => req('PUT', `/api/active/${id}`),
   history: () => req<ChatMsg[]>('GET', '/api/history'),
   chat: (message: string, mode: WorkspaceMode = 'studio', model?: string) => req<ChatResult>('POST', '/api/chat', model ? { message, mode, model } : { message, mode }),
+  // Public Judge Demo chat: no auth required; server falls back (fallback=true) when no Vault AI key is set.
+  demoChat: (body: { message: string; history: { role: string; content: string }[]; mode: WorkspaceMode; model?: string; demo_repo?: string | null; automation_mode?: string }) =>
+    req<DemoChatResult>('POST', '/api/demo/chat', body),
   arena: (message: string) => req<ArenaResult>('POST', '/api/arena', { message }),
   commitFix: () => req<{ ok: boolean; message: string }>('POST', '/api/commit-fix'),
   audit: () => req<Audit>('POST', '/api/audit'),

@@ -68,13 +68,9 @@ export const DEMO_BUILD_LOGS = [
   '> cosmo-portfolio@1.0.0 build',
   '> tsc --noEmit && vite build',
   '',
-  'vite v5.4.11 building for production...',
-  'transforming...',
-  '✓ 124 modules transformed.',
+  'src/components/Hero.tsx(14,21): error TS2339: Property \'tagline\' does not exist on type \'HeroProps\'.',
+  '',
   '✗ Build failed in 3.42s',
-  'Error: Cannot find module \'react\'',
-  'Require stack:',
-  '- /vercel/path0/node_modules/@vitejs/plugin-react/dist/index.cjs',
   '',
   'Error: Command "npm run build" exited with code 1',
   'npm ERR! code ELIFECYCLE',
@@ -87,7 +83,7 @@ export const DEMO_AUDIT: Audit = {
   score: 72,
   status: 'degraded',
   findings: [
-    { id: 'deps-react', severity: 'critical', message: 'package.json is missing the "react" dependency — the production build cannot succeed', penalty: 18 },
+    { id: 'hero-tagline-type', severity: 'critical', message: 'Hero.tsx reads props.tagline, but HeroProps does not declare it — the production type-check fails with TS2339', penalty: 18 },
     { id: 'manifest', severity: 'medium', message: 'No web app manifest found (PWA installability)', penalty: 6 },
     { id: 'headers', severity: 'low', message: 'Content-Security-Policy header is missing on the live site', penalty: 4 },
   ],
@@ -95,21 +91,23 @@ export const DEMO_AUDIT: Audit = {
 
 export const DEMO_CRASH_DIFF: DiffFile[] = [
   {
-    path: 'package.json',
-    branch: 'appsupervisor/fix-add-react-dependency',
+    path: 'src/components/Hero.tsx',
+    branch: 'appsupervisor/fix-hero-tagline-prop',
     diff: [
-      '--- a/package.json',
-      '+++ b/package.json',
-      '@@ -1,4 +1,7 @@',
-      ' {',
-      '   "name": "cosmo-portfolio",',
-      '   "scripts": { "build": "tsc --noEmit && vite build" },',
-      '+  "dependencies": {',
-      '+    "react": "^18.3.1",',
-      '+    "react-dom": "^18.3.1"',
-      '+  },',
-      '   "devDependencies": { "vite": "^5.4.11", "typescript": "^5.6.3" }',
+      '--- a/src/components/Hero.tsx',
+      '+++ b/src/components/Hero.tsx',
+      '@@ -1,6 +1,8 @@',
+      ' interface HeroProps {',
+      '   title: string',
+      '+  tagline?: string',
       ' }',
+      ' ',
+      ' export default function Hero(props: HeroProps) {',
+      '   return (',
+      '     <section>',
+      '       <h1>{props.title}</h1>',
+      '+      {props.tagline && <p>{props.tagline}</p>}',
+      '     </section>',
     ].join('\n'),
   },
 ]
@@ -158,22 +156,22 @@ export function demoReply(raw: string, mode: 'general' | 'studio', projectName: 
     if (studio) {
       return {
         content:
-          `Triaged ${projectName}: the latest production deployment (dpl_x8f2k1) failed because package.json is missing the "react" dependency — Vite cannot resolve it during transform, so the build exits with code 1. The previous deployment is still serving, which is why the site looks "up but stale".\n\nSmallest safe fix: declare react + react-dom in dependencies (below, not committed yet). Apply it and I'll push it as a ready-to-merge PR — Vercel then rebuilds automatically.`,
+          `Triaged ${projectName}: the latest production deployment (dpl_x8f2k1) failed because Hero.tsx reads props.tagline, but the HeroProps type never declares it — tsc stops with TS2339 and the build exits with code 1. The previous deployment is still serving, which is why the site looks "up but stale".\n\nSmallest safe fix: declare the optional tagline prop and render it when present (diff below, not committed yet). Apply it and I'll push it as a ready-to-merge PR — Vercel then rebuilds automatically.`,
         diffs: DEMO_CRASH_DIFF,
         proposeFix: true,
       }
     }
     return {
       content:
-        `That's exactly the failure AppSupervisor's crash webhook is built for:\n\n1. Vercel fires a \`deployment.error\` event.\n2. The backend pulls the exact build logs (here: "Cannot find module 'react'" during the Vite transform).\n3. The AI root-cause analyzer reads the log tail + the repo tree and proposes the smallest patch.\n4. You get a Telegram message with the cause and a 1-click Apply button — nothing commits until you approve.\n\nIn the live app, try the Coding Studio's "Why did my build fail?" flow, or hit "Simulate Vercel crash" in the demo panel to watch the Telegram card arrive.`,
+        `That's exactly the failure AppSupervisor's crash webhook is built for:\n\n1. Vercel fires a \`deployment.error\` event.\n2. The backend pulls the exact build logs (here: TS2339 — Property 'tagline' does not exist on type 'HeroProps').\n3. The AI root-cause analyzer reads the log tail + the repo tree and proposes the smallest patch.\n4. You get a Telegram message with the cause and a 1-click Apply button — nothing commits until you approve.\n\nIn the live app, try the Coding Studio's "Why did my build fail?" flow, or hit "Simulate Vercel crash" in the demo panel to watch the Telegram card arrive.`,
     }
   }
 
   if (/\b(audit|health|score|security)\b/.test(m)) {
     return {
       content: studio
-        ? `${projectName} audit: 72/100 (degraded).\n\n• [critical] package.json is missing the "react" dependency — the production build cannot succeed (-18)\n• [medium] No web app manifest (PWA installability) (-6)\n• [low] Content-Security-Policy header missing on the live site (-4)\n\nFix the dependency first (I can propose that patch), then re-run the audit from the Health panel.`
-        : `A good pre-hackathon-demo audit checklist: (1) build passes from a clean clone — dependencies declared, not just installed locally; (2) security headers present (CSP, HSTS, X-Content-Type-Options); (3) a manifest + icons if you want installability; (4) an uptime monitor so a dead deploy pages you before judges arrive. AppSupervisor runs this as a 0–100 score — in the demo, ${projectName} sits at 72/100 mainly because of the missing react dependency.`,
+        ? `${projectName} audit: 72/100 (degraded).\n\n• [critical] Hero.tsx reads props.tagline but HeroProps does not declare it — TS2339 fails the production build (-18)\n• [medium] No web app manifest (PWA installability) (-6)\n• [low] Content-Security-Policy header missing on the live site (-4)\n\nFix the type first (I can propose that patch), then re-run the audit from the Health panel.`
+        : `A good pre-hackathon-demo audit checklist: (1) build passes from a clean clone — dependencies declared, not just installed locally; (2) security headers present (CSP, HSTS, X-Content-Type-Options); (3) a manifest + icons if you want installability; (4) an uptime monitor so a dead deploy pages you before judges arrive. AppSupervisor runs this as a 0–100 score — in the demo, ${projectName} sits at 72/100 mainly because of the Hero.tsx TS2339 type error.`,
     }
   }
 
@@ -207,7 +205,7 @@ export function demoReply(raw: string, mode: 'general' | 'studio', projectName: 
   if (/\b(redeploy|rollback|promote|preview)\b/.test(m)) {
     return {
       content: studio
-        ? `Use the Vercel panel on the right: Redeploy rebuilds the latest deployment as Production, Promote pushes a preview build live, and Rollback redeploys the last READY deployment as Production. In this demo the failed dpl_x8f2k1 is what's blocking — apply the react fix first, then Redeploy.`
+        ? `Use the Vercel panel on the right: Redeploy rebuilds the latest deployment as Production, Promote pushes a preview build live, and Rollback redeploys the last READY deployment as Production. In this demo the failed dpl_x8f2k1 is what's blocking — apply the TS2339 fix first, then Redeploy.`
         : `Vercel deployment controls, demystified: Redeploy = new production build from the same source; Promote = make an existing preview deployment the production one (no rebuild); Rollback = redeploy a previous good deployment as Production (instant, no rebuild). AppSupervisor puts all three one click away in the Coding Studio's control panel, right beside the chat.`,
     }
   }

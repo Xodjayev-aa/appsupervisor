@@ -10,6 +10,8 @@ import { Markdown } from './Chat'
 import RepoPicker from './RepoPicker'
 import ModelPicker from './ModelPicker'
 import SettingsModal, { type ThemeName } from './SettingsModal'
+import { api } from '../api'
+import { recordTokenUsage } from '../lib/stats'
 import {
   DEMO_AUDIT,
   DEMO_BUILD_LOGS,
@@ -114,7 +116,7 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
     setFixApplied(true)
     setTelegram((t) => (t ? { applied: true } : t))
     setDeployments((deps) =>
-      deps.map((d, i) => (i === 0 ? { ...d, state: 'BUILDING', commit: 'fix: add react dependency (AppSupervisor)' } : d)),
+      deps.map((d, i) => (i === 0 ? { ...d, state: 'BUILDING', commit: 'fix: declare HeroProps.tagline prop (TS2339)' } : d)),
     )
     push({
       id: `demo-${Date.now()}`,
@@ -122,7 +124,7 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
       source: 'demo-agent',
       content:
         automation === 'pr'
-          ? 'Fix applied on branch appsupervisor/fix-add-react-dependency — PR #42 opened and ready to merge: github.com/judge-demo/cosmo-portfolio/pull/42\n\nMerging triggers a Vercel rebuild automatically. The deployment in the right panel is now BUILDING with the fix.'
+          ? 'Fix applied on branch appsupervisor/fix-hero-tagline-prop — PR #42 opened and ready to merge: github.com/judge-demo/cosmo-portfolio/pull/42\n\nMerging triggers a Vercel rebuild automatically. The deployment in the right panel is now BUILDING with the fix.'
           : 'Auto-Merge: fix committed straight to main on judge-demo/cosmo-portfolio.\n\nVercel is rebuilding now (see the right panel). In PR Mode this same fix would have landed as a ready-to-merge PR instead.',
       meta: null,
     })
@@ -163,8 +165,14 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
     if (!m || busy) return
     setText('')
     setBusy(true)
+    const history = msgs
+      .filter((x) => x.role === 'user' || x.role === 'assistant')
+      .slice(-8)
+      .map((x) => ({ role: x.role, content: x.content }))
     push({ id: `demo-u-${Date.now()}`, role: 'user', source: 'demo', content: m, meta: null })
-    window.setTimeout(() => {
+    // Local canned sandbox reply — used when the server has no AI key configured
+    // (endpoint fallback=true) or the demo call fails for any other reason.
+    const pushLocal = () => {
       const reply = demoReply(m, mode, active.name)
       push({
         id: `demo-a-${Date.now()}`,
@@ -175,9 +183,46 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
         meta: reply.diffs ? { diffs: reply.diffs } : null,
       })
       if (reply.proposeFix) setPendingFix(true)
+    }
+    void (async () => {
+      try {
+        // Real AI in a read-only sandbox (POST /api/demo/chat, public + rate-limited).
+        const res = await api.demoChat({
+          message: m,
+          history,
+          mode,
+          model: model !== 'auto' ? model : undefined,
+          demo_repo: active.github_repo || active.name,
+          automation_mode: automation,
+        })
+        if (!res.fallback && res.reply) {
+          recordTokenUsage(res.usage, res.provider || res.model)
+          push({
+            id: `demo-ai-${Date.now()}`,
+            role: 'assistant',
+            source: mode === 'general' ? 'demo-ai' : 'demo-agent',
+            content: res.reply,
+            meta: null,
+          })
+          if (mode === 'studio' && /```diff/.test(res.reply)) setPendingFix(true)
+        } else {
+          pushLocal()
+        }
+      } catch (e: any) {
+        if (/rate limit/i.test(e?.message || '')) {
+          push({
+            id: `demo-limit-${Date.now()}`,
+            role: 'alert',
+            source: 'demo',
+            content: 'Demo AI rate limit reached (20 requests/hour) — showing the local sandbox reply instead. Try again later.',
+            meta: null,
+          })
+        }
+        pushLocal()
+      }
       setBusy(false)
       inputRef.current?.focus()
-    }, 750)
+    })()
   }
 
   const redeploy = () => {
@@ -571,10 +616,10 @@ export default function DemoWorkspace({ onExit, theme, onThemeChange }: {
                 {`Crash report: cosmo-portfolio — Vercel deployment failed
 Deployment: dpl_demo_crash
 
-Likely cause: package.json is missing the "react" dependency, so Vite fails during transform and the build exits with code 1.
+Likely cause: Hero.tsx reads props.tagline, but HeroProps does not declare it — tsc fails with TS2339 and the build exits with code 1.
 
 Log tail:
-Error: Cannot find module 'react' …`}
+src/components/Hero.tsx(14,21): error TS2339: Property 'tagline' does not exist on type 'HeroProps'. …`}
               </div>
               {telegram.applied || fixApplied ? (
                 <p className="mt-2 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] px-2 py-1.5 text-xs text-emerald-200">
