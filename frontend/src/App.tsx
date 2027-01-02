@@ -20,7 +20,6 @@ export default function App() {
   const [vault, setVault] = useState(false)
   const [loadErr, setLoadErr] = useState('')
   const [tab, setTab] = useState<'apps' | 'chat' | 'health'>('chat')
-  const [arenaMode, setArenaMode] = useState(false)
   const [inspectorOpen, setInspectorOpen] = useState(true)
   const [settingsOpen, setSettingsOpen] = useState(false)
   // Appearance (Settings): persisted theme applied via CSS variables on <html>.
@@ -112,7 +111,7 @@ export default function App() {
     return () => clearInterval(t)
   }, [authed, refresh])
 
-  if (demo) return <DemoWorkspace onExit={exitDemo} />
+  if (demo) return <DemoWorkspace onExit={exitDemo} theme={theme} onThemeChange={setTheme} />
   if (!authed) return <Login onDone={() => setAuthed(true)} onDemo={startDemo} />
   const active = projects.find((p) => p.id === activeId)
   const visibleMsgs = chatEpoch > 0 ? msgs.filter((m) => typeof m.id !== 'number' || m.id > chatEpoch) : msgs
@@ -141,8 +140,7 @@ export default function App() {
   }
 
   const navMode = (target: NavTarget) => {
-    if (target === 'studio') switchMode('studio')
-    else { switchMode('general'); setArenaMode(target === 'arena') }
+    switchMode(target)
     setTab('chat')
   }
   const newChat = () => {
@@ -165,7 +163,6 @@ export default function App() {
           onVault={() => setVault(true)}
           onLock={lock}
           mode={mode}
-          arenaMode={arenaMode}
           onModeNav={navMode}
           onNewChat={newChat}
           onSettings={() => setSettingsOpen(true)}
@@ -178,7 +175,7 @@ export default function App() {
           <RepoPicker projects={projects} ghRepos={ghRepos} activeId={activeId} onPick={pickRepo} />
           <div className="flex min-w-0 flex-1 items-center justify-center">
             <span className="hidden truncate text-[11px] font-medium uppercase tracking-[0.08em] text-inkdim sm:block">
-              {mode === 'studio' ? 'Coding Studio' : arenaMode ? 'Arena Compare' : 'General Chat'}
+              {mode === 'studio' ? 'Coding Studio' : 'General Chat'}
             </span>
           </div>
           <span className="flex shrink-0 items-center gap-2">
@@ -224,7 +221,7 @@ export default function App() {
         {mode === 'studio' && ghErr && (
           <div className="border-b border-amber-500/20 bg-amber-500/[0.05] px-4 py-1.5 text-[11px] text-amber-200/90">{ghErr}</div>
         )}
-        <div className="min-h-0 flex-1"><Chat key={chatKey} messages={visibleMsgs} pendingFix={pending} refresh={refresh} mode={mode} arenaMode={arenaMode} onArenaModeChange={setArenaMode} /></div>
+        <div className="min-h-0 flex-1"><Chat key={chatKey} messages={visibleMsgs} pendingFix={pending} refresh={refresh} mode={mode} /></div>
       </main>
       <div className={`${tab === 'health' ? 'block' : 'hidden'} ${inspectorOpen ? 'md:block' : 'md:hidden'} h-full w-full shrink-0 border-l border-line/[0.07] bg-panel md:w-[300px]`}>
         <Inspector project={active} onAudited={refresh} mode={mode} />

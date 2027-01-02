@@ -1,25 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, ArrowUp, Check, Columns2, Copy, Trophy } from 'lucide-react'
-import { api, isOwnerSession } from '../api'
-import type { ArenaResult, ChatMsg, WorkspaceMode } from '../types'
+import { AlertTriangle, ArrowUp, Check, Copy } from 'lucide-react'
+import { api } from '../api'
+import type { ChatMsg, WorkspaceMode } from '../types'
 import DiffViewer from './DiffViewer'
-import { recordArenaVote, recordTokenUsage } from '../lib/stats'
+import { recordTokenUsage } from '../lib/stats'
+import ModelPicker from './ModelPicker'
 import AppSupervisorLogo from './AppSupervisorLogo'
 
 interface OptimisticMsg { id: string; content: string }
 
-const STUDIO_EXAMPLES = [
-  'Why did my latest Vercel build fail? Propose a fix',
-  'Audit the active app and tell me what to fix',
-  'Add a dark-mode paragraph to the active repo',
-  'List the files in the active repo',
-]
-
-const GENERAL_EXAMPLES = [
-  'Brainstorm a pitch for my hackathon project',
-  'How would you design a 24-hour status digest for my apps?',
-  'Explain database indexes like I am a junior dev',
-]
+const QUICK_ACTIONS: Record<WorkspaceMode, string[]> = {
+  studio: ['Audit my repository health', 'Fix my latest failed Vercel build', 'Generate a new full-stack feature'],
+  general: ['Generate a new full-stack feature', 'Brainstorm a pitch for my hackathon project', 'How would you design a 24-hour status digest?'],
+}
 
 /* ---------------- lightweight markdown (safe: React nodes only, no innerHTML) ---------------- */
 
@@ -88,7 +81,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   })
 }
 
-function Markdown({ text }: { text: string }) {
+export function Markdown({ text }: { text: string }) {
   const lines = text.split('\n')
   const blocks: ReactNode[] = []
   let i = 0
@@ -150,25 +143,24 @@ function Markdown({ text }: { text: string }) {
 
 /* ---------------- chat ---------------- */
 
-export default function Chat({ messages, pendingFix, refresh, mode = 'studio', arenaMode: arenaProp, onArenaModeChange }: {
+export default function Chat({ messages, pendingFix, refresh, mode = 'studio' }: {
   messages: ChatMsg[]
   pendingFix: boolean
   refresh: () => void
   mode?: WorkspaceMode
-  arenaMode?: boolean
-  onArenaModeChange?: (on: boolean) => void
 }) {
-  const examples = mode === 'general' ? GENERAL_EXAMPLES : STUDIO_EXAMPLES
+  const quickActions = QUICK_ACTIONS[mode]
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [fixing, setFixing] = useState(false)
   const [err, setErr] = useState('')
   const [optimistic, setOptimistic] = useState<OptimisticMsg | null>(null)
-  const [arenaInternal, setArenaInternal] = useState(false)
-  const arenaMode = arenaProp ?? arenaInternal
-  const setArenaMode = (v: boolean) => { setArenaInternal(v); onArenaModeChange?.(v) }
-  const [arena, setArena] = useState<ArenaResult | null>(null)
-  const [winner, setWinner] = useState<'a' | 'b' | null>(null)
+  // Composer Model picker: 'auto' = Vault preset (planner + coder); anything else is a per-message override.
+  const [model, setModel] = useState(() => localStorage.getItem('appsupervisor.model') || 'auto')
+  const pickModel = (id: string) => {
+    setModel(id)
+    try { localStorage.setItem('appsupervisor.model', id) } catch { /* ignore */ }
+  }
   const end = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
@@ -176,28 +168,15 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
   const serverHasOptimistic = !!optimistic && messages.some((m) => m.role === 'user' && m.content === optimistic.content)
   useEffect(() => { if (serverHasOptimistic) setOptimistic(null) }, [serverHasOptimistic])
 
-  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages.length, busy, optimistic, arena])
-  useEffect(() => { if (mode === 'studio') setArenaMode(false) }, [mode])
+  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [messages.length, busy, optimistic])
 
-  const send = async () => {
-    const m = text.trim()
+  const send = async (raw?: string) => {
+    const m = (raw ?? text).trim()
     if (!m || busy) return
     setText(''); setErr(''); setBusy(true)
     setOptimistic({ id: `local-${Date.now()}`, content: m })
-    if (arenaMode && mode === 'general') {
-      try {
-        const res = await api.arena(m)
-        setArena(res); setWinner(null)
-        recordTokenUsage(res.a?.usage, res.a?.model)
-        recordTokenUsage(res.b?.usage, res.b?.model)
-      } catch (e: any) {
-        setErr(e.message); setText(m); setOptimistic(null)
-      }
-      setBusy(false)
-      return
-    }
     try {
-      const res = await api.chat(m, mode)
+      const res = await api.chat(m, mode, model !== 'auto' ? model : undefined)
       recordTokenUsage(res.usage, res.provider || res.model)
     } catch (e: any) {
       setErr(e.message); setText(m); setOptimistic(null)
@@ -209,43 +188,67 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
     try { await api.commitFix() } catch (e: any) { setErr(e.message) }
     setFixing(false); refresh()
   }
-  const pickWinner = async (side: 'a' | 'b') => {
-    setWinner(side)
-    const model = arena?.[side]?.model
-    if (model) recordArenaVote(model, arena?.[side === 'a' ? 'b' : 'a']?.model)
-    if (model && isOwnerSession()) {
-      try { await api.saveSettings({ coder_model: model }) } catch { /* non-owner: highlight only */ }
-    }
-  }
-  const pickExample = (prompt: string) => { setText(prompt); inputRef.current?.focus() }
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
   const shown: ChatMsg[] = optimistic && !serverHasOptimistic
     ? [...messages, { id: optimistic.id, content: optimistic.content, role: 'user', source: 'web', meta: null }]
     : messages
 
+  const isEmpty = shown.length === 0
+
+  // Floating composer: full-width textarea on top, Model picker + Send in the bottom row.
+  const composerBox = (
+    <div className="rounded-2xl border border-line/[0.08] bg-panel p-2 shadow-pop transition duration-150 focus-within:border-emerald-500/30">
+      <label htmlFor="chat-input" className="sr-only">Message the agent</label>
+      <textarea
+        id="chat-input"
+        ref={inputRef}
+        className="w-full resize-none bg-transparent px-2 py-1.5 text-sm text-ink outline-none placeholder:text-inkdim"
+        rows={2}
+        placeholder={mode === 'general' ? 'Ask anything…' : 'Tell the agent what to build or fix in this repo…'}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() } }}
+      />
+      <div className="flex items-center gap-2 px-1 pb-0.5 pt-1">
+        <ModelPicker value={model} onChange={pickModel} />
+        <span className="flex-1" />
+        <span className="hidden text-[11px] text-inkdim md:block">Enter to send · Shift+Enter for a new line</span>
+        <button className="btn-primary h-9 shrink-0 !rounded-xl !px-3.5" disabled={busy || !text.trim()} onClick={() => void send()} aria-label="Send message">
+          <ArrowUp size={16} strokeWidth={1.75} aria-hidden="true" />
+          <span className="hidden sm:inline">Send</span>
+        </button>
+      </div>
+    </div>
+  )
+
   return (
     <div className="flex h-full flex-col bg-canvas">
+      {isEmpty ? (
+        /* Arena-style home: hero greeting, composer directly underneath, quick-action pills below. */
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-8">
+          <div className="w-full max-w-2xl">
+            <h1 className="text-center text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink">What would you like to build or supervise?</h1>
+            <p className="mt-2 text-center text-sm text-inkfaint">{mode === 'general' ? 'General Chat — no repo needed, just ask.' : 'Coding Studio — the agent works in the selected repo.'}</p>
+            <div className="mt-5">{composerBox}</div>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {quickActions.map((action) => (
+                <button
+                  key={action}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void send(action)}
+                  className="rounded-full border border-line/[0.07] bg-line/[0.02] px-3.5 py-1.5 text-[13px] text-inkfaint transition duration-150 hover:bg-line/[0.04] hover:text-ink disabled:opacity-50"
+                >
+                  {action}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
       <div className="min-h-0 flex-1 overflow-y-auto" role="log" aria-label="Conversation">
         <div className="mx-auto w-full max-w-3xl space-y-6 px-4 py-6">
-          {shown.length === 0 && (
-            <div className="mx-auto mt-16 max-w-md text-center">
-              <div className="mb-4 flex justify-center"><AppSupervisorLogo size={44} /></div>
-              <p className="text-base font-medium tracking-[-0.01em] text-ink">{mode === 'general' ? 'What is on your mind?' : 'What should the agent do?'}</p>
-              <p className="mt-1.5 text-sm leading-relaxed text-inkdim">
-                {mode === 'general'
-                  ? <>General Chat needs no repo — brainstorm, plan architecture, or ask anything. Turn on <span className="text-inksoft">Arena</span> to run the same prompt on two models side by side.</>
-                  : 'Ask in plain words — it can inspect repos, run audits, explain failed builds, and open fix PRs. Or tap an example.'}
-              </p>
-              <div className="mt-5 flex flex-col gap-2">
-                {examples.map((ex) => (
-                  <button key={ex} type="button" onClick={() => pickExample(ex)}
-                    className="rounded-full border border-line/[0.07] bg-line/[0.02] px-4 py-2 text-left text-[13px] text-inkfaint transition duration-150 hover:bg-line/[0.04] hover:text-ink">
-                    {ex}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
           {shown.map((m) => m.role === 'alert' ? (
             <div key={m.id} role="alert" className="animate-msg flex items-start gap-2.5 rounded-xl border border-red-500/20 bg-red-500/[0.06] px-3.5 py-2.5 text-sm text-red-200">
               <AlertTriangle size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" aria-hidden="true" />
@@ -269,35 +272,6 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
               </div>
             </div>
           ))}
-          {arena && (
-            <section aria-label="Arena compare results" className="animate-msg space-y-2">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-inkdim">Arena compare — {arena.prompt.length > 60 ? arena.prompt.slice(0, 60) + '…' : arena.prompt}</p>
-              <div className="grid gap-3 md:grid-cols-2">
-                {(['a', 'b'] as const).map((side) => {
-                  const r = arena[side]
-                  const isWin = winner === side
-                  return (
-                    <div key={side} className={`rounded-2xl border bg-panel p-4 text-sm shadow-sm transition duration-150 ${
-                      isWin ? 'border-emerald-500/40 ring-1 ring-emerald-500/30' : 'border-line/[0.07]'}`}>
-                      <div className="mb-2 flex items-center justify-between gap-2">
-                        <span className="min-w-0 truncate font-mono text-xs text-inkfaint">{r.label} · {r.model}</span>
-                        <span className="shrink-0 text-[11px] text-inkdim">{r.ms}ms</span>
-                      </div>
-                      {r.error
-                        ? <p className="text-xs leading-relaxed text-red-300">{r.error}</p>
-                        : <div className="max-h-80 overflow-y-auto pr-1"><Markdown text={r.reply || '(empty response)'} /></div>}
-                      <button type="button" disabled={!!r.error || isWin} onClick={() => pickWinner(side)}
-                        className="btn-ghost mt-3 !px-2.5 !py-1.5 text-xs disabled:cursor-default disabled:opacity-80">
-                        {isWin
-                          ? <><Trophy size={14} strokeWidth={1.75} className="text-emerald-400" aria-hidden="true" /> Winner (saved as coder model)</>
-                          : 'Pick winner'}
-                      </button>
-                    </div>
-                  )
-                })}
-              </div>
-            </section>
-          )}
           {mode === 'studio' && pendingFix && lastAssistant && (
             <div className="animate-msg flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-2.5 text-sm text-amber-100">
               <span>A proposed fix is waiting.</span>
@@ -313,42 +287,17 @@ export default function Chat({ messages, pendingFix, refresh, mode = 'studio', a
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.15s' }} />
                 <span className="typing-dot h-1.5 w-1.5 rounded-full bg-emerald-400" style={{ animationDelay: '0.3s' }} />
               </span>
-              <span className="text-sm text-inkdim">{arenaMode && mode === 'general' ? 'Running both models…' : mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
+              <span className="text-sm text-inkdim">{mode === 'general' ? 'Thinking…' : 'Agent working…'}</span>
             </div>
           )}
           <div ref={end} />
         </div>
       </div>
-      {/* Floating composer */}
       <div className="px-3 pb-3 pt-1 sm:px-4 sm:pb-4">
-        <div className="mx-auto w-full max-w-3xl">
-          <div className="flex items-end gap-2 rounded-2xl border border-line/[0.08] bg-panel p-2 shadow-pop transition duration-150 focus-within:border-emerald-500/30">
-            <label htmlFor="chat-input" className="sr-only">Message the agent</label>
-            <textarea id="chat-input" ref={inputRef} className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm text-ink outline-none placeholder:text-inkdim" rows={2} placeholder={mode === 'general' ? 'Ask anything…' : 'Tell the agent what to build or fix in this repo…'} value={text}
-              onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }} />
-            {mode === 'general' && (
-              <button
-                type="button"
-                aria-pressed={arenaMode}
-                aria-label="Arena compare mode"
-                title="Arena Compare: run this prompt on two models side by side"
-                onClick={() => setArenaMode(!arenaMode)}
-                className={`mb-0.5 inline-flex shrink-0 items-center gap-1.5 self-center rounded-full border px-2.5 py-1.5 text-xs transition duration-150 ${
-                  arenaMode ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300' : 'border-line/[0.07] text-inkfaint hover:bg-line/[0.04] hover:text-ink'
-                }`}
-              >
-                <Columns2 size={14} strokeWidth={1.75} aria-hidden="true" />
-                Arena
-              </button>
-            )}
-            <button className="btn-primary mb-0.5 h-9 shrink-0 !rounded-xl !px-3.5" disabled={busy || !text.trim()} onClick={send} aria-label="Send message">
-              <ArrowUp size={16} strokeWidth={1.75} aria-hidden="true" />
-              <span className="hidden sm:inline">{arenaMode && mode === 'general' ? 'Compare' : 'Send'}</span>
-            </button>
-          </div>
-          <p className="mt-1.5 text-center text-[11px] text-inkdim">Enter to send · Shift+Enter for a new line</p>
-        </div>
+        <div className="mx-auto w-full max-w-3xl">{composerBox}</div>
       </div>
+        </>
+      )}
     </div>
   )
 }

@@ -216,7 +216,7 @@ export function demoReply(raw: string, mode: 'general' | 'studio', projectName: 
     return {
       content: studio
         ? `Hey! You're in Coding Studio (demo sandbox) with ${projectName} loaded — sample tree, sample failed deploy, sample 72/100 audit. Ask me to explain the build failure, add a dark-mode hero, or list the repo files. Anything I "commit" here is simulated — no real GitHub/Vercel calls happen in the demo.`
-        : `Hey! General Chat (demo) — no repo attached, no keys needed. Brainstorm a pitch, ask how the crash webhook works, or try the Arena toggle to compare two model answers side-by-side. For real code changes, flip to Coding Studio above.`,
+        : `Hey! General Chat (demo) — no repo attached, no keys needed. Brainstorm a pitch or ask how the crash webhook works. For real code changes, flip to Coding Studio in the sidebar.`,
     }
   }
 

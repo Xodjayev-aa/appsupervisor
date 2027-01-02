@@ -47,7 +47,7 @@ export const api = {
   delProject: (id: string) => req('DELETE', `/api/projects/${id}`),
   setActive: (id: string) => req('PUT', `/api/active/${id}`),
   history: () => req<ChatMsg[]>('GET', '/api/history'),
-  chat: (message: string, mode: WorkspaceMode = 'studio') => req<ChatResult>('POST', '/api/chat', { message, mode }),
+  chat: (message: string, mode: WorkspaceMode = 'studio', model?: string) => req<ChatResult>('POST', '/api/chat', model ? { message, mode, model } : { message, mode }),
   arena: (message: string) => req<ArenaResult>('POST', '/api/arena', { message }),
   commitFix: () => req<{ ok: boolean; message: string }>('POST', '/api/commit-fix'),
   audit: () => req<Audit>('POST', '/api/audit'),
