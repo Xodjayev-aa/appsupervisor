@@ -44,6 +44,7 @@ uses Supabase keys, so no anon key is needed.
    |---|---|
    | `SUPABASE_URL` | Your Supabase **Project URL** from step 1.3, e.g. `https://abcdefghijklmnopqrst.supabase.co` |
    | `SUPABASE_SERVICE_KEY` | Your Supabase **`service_role`** key from step 1.3 (note: Supabase calls it `service_role`, this codebase calls the env var `SUPABASE_SERVICE_KEY`) |
+   | `CRON_SECRET` *(optional)* | Random secret Vercel Cron sends as `Authorization: Bearer …` to `/api/cron/daily-report` (without it, the derived `?secret=` form works — see “Cosmo Hacks upgrades” below) |
    | `APP_ACCESS_TOKEN` | A long random password **you invent** — the **owner** login token (invited people use email codes instead, see §3). It also derives the Telegram/Uptime webhook secrets and signs user sessions, so make it strong and keep it secret, e.g. `openssl rand -hex 32` |
 
 3. **Redeploy** after adding them (**Deployments → ⋯ → Redeploy**) — already-running functions
@@ -145,6 +146,66 @@ On a **down** alert for a tracked app the bot also self-heals: it emails the own
 deployments, finds the likely root cause), and — if a fix looks safe — generates a
 `propose_fix` patch **without committing**. You get the summary on Telegram with
 Apply/Discard buttons (and a link to the web app) for 1-click approval.
+
+## Cosmo Hacks upgrades (dual-mode workspace, crash alerts, demo)
+
+### Two modes in the header — General Chat vs Coding Studio
+
+- **General Chat** is a plain, fast assistant (no repo required, no tools): brainstorm,
+  plan architecture, ask debugging questions. Its **Arena** toggle runs the same prompt on
+  two configured models side-by-side; **Pick winner** saves it as your coder model.
+  (`POST /api/chat` with `{"mode": "general"}` — no repo/tree/deployment context is injected.)
+- **Coding Studio** loads your GitHub repositories **automatically** from the saved Vault
+  token (`GET /api/github/repos`) — pick any repo from the studio-bar dropdown (untracked
+  repos are registered as projects on selection; manual `owner/repo` entry still works in
+  the sidebar). The planner is fed the repo tree + recent Vercel deployments up front, and
+  the coder also sees the config/manifest files, so edits stop hallucinating.
+- **Automation Mode per repo** (studio bar, persisted server-side per project):
+  **PR Mode** commits to an `appsupervisor/<slug>` branch and opens a ready-to-merge PR
+  (approved crash fixes too — “Propose Fix PR”); **Auto-Merge** commits straight to the
+  default branch. The visual diff (and PR link) shows in chat.
+
+### Vercel control panel (right panel, Coding Studio)
+
+Live deployment status for the selected repo with 1-click **Redeploy**, **Promote**,
+**Rollback** (redeploys the last READY deployment as Production), **Build/error logs**
+per deployment, and a live-preview link — backed by `/api/vercel/logs`,
+`/api/vercel/redeploy|promote|rollback`. Register crash alerts with the owner-only
+**“Register Vercel crash webhook”** button in Health (creates a `deployment.error`
+webhook on the active project).
+
+### Instant crash alerts + 24-hour Telegram digest
+
+- **Vercel crash webhook** (`POST /api/vercel-webhook`): on `deployment.error` the backend
+  fetches the exact failed-build logs, runs the AI root-cause triage (which generates a
+  `propose_fix` patch **without committing**), and immediately Telegrams the owner: which
+  app crashed, the likely cause, the log tail, and **✅ Apply fix / Discard** buttons
+  (plus an email to `owner_email` when set). UptimeRobot DOWN alerts run the same
+  self-healing triage. Auth: the derived `?secret=` in the registered URL, a genuine
+  `x-vercel-signature`, or `VERCEL_WEBHOOK_SECRET`.
+- **Daily digest** (`GET|POST /api/cron/daily-report`, registered in `vercel.json` as
+  `"0 9 * * *"`): checks every tracked app (UptimeRobot status + 24h uptime, last audit
+  score, latest Vercel deployment) and sends one clean Telegram digest. Vercel Cron sends
+  `Authorization: Bearer $CRON_SECRET` when the `CRON_SECRET` env var exists; manual runs
+  can use the derived `?secret=` (or `x-cron-secret` header) instead. Set `CRON_SECRET`
+  in Vercel Project → Settings → Environment Variables.
+
+### Judge demo (no keys)
+
+The login screen’s **“Launch Interactive Demo”** opens a fully client-side sandbox —
+2 sample repos, a simulated failed Vercel build with logs, a 72/100 audit, General Chat
++ Arena, Coding Studio PR/Auto-Merge diffs, and a **Simulate Vercel crash** button that
+fires the crash → Telegram-card → apply-fix flow. No Supabase/GitHub/Vercel/Telegram
+calls are made; **Exit demo** returns to sign-in.
+
+### Presets & brand
+
+Vault one-click presets: Groq (120B/20B trained dev models), **Google AI Studio ·
+gemini-2.5-flash**, and **OpenRouter Free Coder · qwen/qwen-2.5-coder-32b-instruct:free**
+— pick one, paste that provider’s key, Save all. The shield + terminal-pulse logo
+(`AppSupervisorLogo.tsx` / `frontend/public/favicon.svg`) appears in the header, sidebar,
+and login screen. Vault secrets remain encrypted at rest (`enc$v1$…`, derived from
+`APP_ACCESS_TOKEN`, legacy plaintext migrated lazily) and are never returned by the API.
 
 ## Local development / tests
 

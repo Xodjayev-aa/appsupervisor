@@ -46,3 +46,20 @@ async def redeploy(token: str, deployment_id: str, name: str, team: str | None =
     d = await vc(token, "POST", "/v13/deployments", team, params={"forceNew": 1},
                  json={"name": name, "deploymentId": deployment_id, "target": "production"})
     return {"id": d.get("id"), "url": d.get("url"), "state": d.get("readyState")}
+
+
+async def promote(token: str, deployment_id: str, team: str | None = None) -> dict:
+    """Promote an existing (preview) deployment to Production."""
+    d = await vc(token, "POST", f"/v13/deployments/{deployment_id}/promote", team)
+    return {"id": d.get("id") or deployment_id, "url": d.get("url"), "state": d.get("readyState") or d.get("state")}
+
+
+async def register_webhook(token: str, team: str | None, url: str, project_name: str) -> dict:
+    """Create a Vercel webhook for deployment.error on one project (crash alerts)."""
+    proj = await vc(token, "GET", f"/v9/projects/{project_name}", team)
+    body: dict = {"url": url, "events": ["deployment.error"]}
+    if proj.get("id"):
+        body["projectId"] = proj["id"]
+    hook = await vc(token, "POST", "/v1/webhooks", team, json=body)
+    return {"id": hook.get("id"), "url": hook.get("url") or url, "events": hook.get("events") or body["events"],
+            "projectId": body.get("projectId")}

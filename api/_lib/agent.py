@@ -23,6 +23,31 @@ _RETIRED_MODELS = {
 
 def _resolve_model(configured: str | None, default: str) -> str:
     return default if not configured or configured in _RETIRED_MODELS else configured
+
+
+def _slug(text: str, fallback: str = "change") -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")[:48].strip("-")
+    return slug or fallback
+
+
+def _automation_modes(s: dict) -> dict:
+    """Per-project Coding Studio automation modes from settings: {project_id: 'pr'|'auto'}."""
+    try:
+        raw = json.loads(s.get("automation_modes") or "{}")
+    except Exception:
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): v for k, v in raw.items() if v in ("pr", "auto")}
+
+
+def _automation_mode(s: dict, project: dict | None) -> str | None:
+    """Explicitly configured mode for a project ('pr'/'auto'), or None = legacy behaviour."""
+    if not project or not project.get("id"):
+        return None
+    return _automation_modes(s).get(str(project["id"]))
+
+
 MAX_STEPS = 8
 
 SYSTEM = """You are AppSupervisor, an autonomous senior software/DevOps engineer agent. You act through tools; never claim an action \
@@ -37,7 +62,7 @@ working files (frontend + api + config as the stack requires) instead of placeho
 - 'Fix/add X in repo' -> inspect first, then write_code per file with a fully self-contained instruction \
 (the coder sees the current file + project context, not your reasoning). Commit to a branch \
 'appsupervisor/<slug>' unless the user says 'main'. write_code COMMITS immediately — use it when the user \
-asked you to implement/commit; use propose_fix (no commit, 1-click approval) when unsure or for risky fixes.
+asked you to implement/commit; use propose_fix (no commit, 1-click approval) when unsure or for risky fixes. The workspace Automation Mode decides delivery: PR Mode opens a ready-to-merge pull request from the appsupervisor/* branch; Auto-Merge commits straight to the default branch.
 - 'Why did my Vercel build fail' / site down -> vercel_failure_logs + recent_commits + run_audit to triangulate \
 the root cause, explain it briefly, then propose_fix the smallest safe patch.
 - After any committed change or fix: say what changed (files), where (branch/repo), and the concrete next \
@@ -216,17 +241,34 @@ async def run_tool(ctx: Ctx, name: str, a: dict) -> str:
     if name == "read_file":
         return (await gt.get_file(ctx.gh, ctx.repo, a["path"], a.get("ref")))["content"][:8000]
     if name == "write_code":
+        # Coding Studio Automation Mode: 'pr' = branch + ready-to-merge PR,
+        # 'auto' = commit straight to the default branch, unset = legacy (honour the branch arg).
+        mode = _automation_mode(s, ctx.project)
         branch = a.get("branch") or None
         if branch in ("main", "master"):
             branch = None
+        if mode == "auto":
+            branch = None
+        elif mode == "pr" and not branch:
+            branch = f"appsupervisor/{_slug(a.get('commit_message') or a['instruction'])}"
         old, new = await _generate(ctx, a["path"], a["instruction"], branch)
         if not new:
             return "Model returned empty content; nothing committed."
         msg = a.get("commit_message") or f"feat: update {a['path']} (AppSupervisor)"
         await gt.commit_files(ctx.gh, ctx.repo, [{"path": a["path"], "content": new}], msg, branch)
         d = _diff(a["path"], old, new)
-        ctx.diffs.append({"path": a["path"], "diff": d, "branch": branch or "default"})
-        return f"Committed {a['path']} to {branch or 'default branch'}. Diff lines: {len(d.splitlines())}"
+        entry = {"path": a["path"], "diff": d, "branch": branch or "default"}
+        extra = ""
+        if mode == "pr" and branch:
+            try:  # best-effort: the branch is pushed either way; never fail the commit over the PR call
+                pr = await gt.create_pull_request(ctx.gh, ctx.repo, msg, branch)
+                entry["pr_url"] = pr.get("html_url")
+                entry["pr_number"] = pr.get("number")
+                extra = f" Opened PR #{pr.get('number')} (ready to merge): {pr.get('html_url')}"
+            except Exception as e:
+                extra = f" (branch pushed; PR could not be opened automatically: {type(e).__name__})"
+        ctx.diffs.append(entry)
+        return f"Committed {a['path']} to {branch or 'default branch'}.{extra} Diff lines: {len(d.splitlines())}"
     if name == "run_audit":
         res = await audit.run_audit(ctx.gh, (ctx.project or {}).get("github_repo"), (ctx.project or {}).get("live_url"))
         if ctx.project:
@@ -293,10 +335,33 @@ async def apply_pending_fix(s: dict) -> dict:
     if not raw:
         return {"ok": False, "message": "No pending fix."}
     p = json.loads(raw)
-    await gt.commit_files(s.get("github_token", ""), p["repo"], p["files"], p["message"], None)
+    # Respect the repo's Automation Mode: PR Mode delivers the approved fix as a
+    # ready-to-merge PR on an appsupervisor/* branch; Auto-Merge/legacy commits to the default branch.
+    project = next((x for x in await db.list_projects() if x.get("github_repo") == p["repo"]), None)
+    mode = _automation_mode(s, project)
+    branch = None
+    pr_url = None
+    if mode == "pr":
+        branch = p.get("branch") or f"appsupervisor/fix-{_slug(p.get('message') or 'crash-fix', 'crash-fix')}"
+    await gt.commit_files(s.get("github_token", ""), p["repo"], p["files"], p["message"], branch)
+    if branch:
+        try:
+            pr_url = (await gt.create_pull_request(s.get("github_token", ""), p["repo"], p["message"], branch)).get("html_url")
+        except Exception:
+            pr_url = None
     await db.set_setting("pending_fix", None)
-    return {"ok": True, "message": f"Committed {len(p['files'])} file(s) to {p['repo']}. Vercel will redeploy automatically.",
-            "diffs": p.get("diffs", [])}
+    if branch:
+        message = (f"Committed {len(p['files'])} file(s) to {p['repo']} on branch {branch}."
+                   + (f" PR opened and ready to merge: {pr_url}" if pr_url
+                      else " The branch is pushed — open a PR from it when ready."))
+    else:
+        message = f"Committed {len(p['files'])} file(s) to {p['repo']}. Vercel will redeploy automatically."
+    out = {"ok": True, "message": message, "diffs": p.get("diffs", [])}
+    if branch:
+        out["branch"] = branch
+    if pr_url:
+        out["pr_url"] = pr_url
+    return out
 
 
 async def run_agent(message: str, source: str = "web") -> dict:
@@ -321,6 +386,20 @@ async def run_agent(message: str, source: str = "web") -> dict:
                     context_lines.append("Repo files:\n" + "\n".join(tree[:300])[:3000])
             except Exception:
                 pass
+        if s.get("vercel_token"):
+            try:  # recent deployment state stops the planner guessing about deploys
+                vname = project.get("vercel_project") or (project.get("github_repo") or "").split("/")[-1]
+                deps = await vt.list_deployments(s.get("vercel_token", ""), vname, s.get("vercel_team_id"), 3)
+                if deps:
+                    context_lines.append("Recent Vercel deployments: " + " | ".join(
+                        f"{d.get('id')} {d.get('state')} {d.get('url') or ''}".strip() for d in deps))
+            except Exception:
+                pass
+        am = _automation_mode(s, project)
+        if am:
+            context_lines.append("Automation mode for this repo: " + (
+                "PR Mode (open a ready-to-merge PR on an appsupervisor/* branch)" if am == "pr"
+                else "Auto-Merge (commit straight to the default branch)"))
     configured = [k for k in ("github_token", "vercel_token", "uptime_api_key", "resend_api_key", "telegram_bot_token") if s.get(k)]
     context_lines.append("Configured integrations: " + (", ".join(configured) or "none"))
     system = SYSTEM.format(active=f"{project['name']} ({project.get('github_repo')})" if project else "none")
@@ -359,4 +438,31 @@ async def run_agent(message: str, source: str = "web") -> dict:
 
     meta = {"diffs": ctx.diffs, "pending_fix": bool(ctx.pending)}
     await db.log_chat("assistant", reply, source, ctx.project and ctx.project["id"], meta)
-    return {"reply": reply, **meta, "pending_diffs": (ctx.pending or {}).get("diffs", [])}
+    return {"reply": reply, **meta, "mode": "studio", "pending_diffs": (ctx.pending or {}).get("diffs", [])}
+
+
+GENERAL_SYSTEM = (
+    "You are AppSupervisor's general assistant in General Chat mode: a fast, friendly expert for "
+    "brainstorming, explanations, debugging questions, and architecture planning. You have NO access "
+    "to any repository, files, deployments, or tools in this mode, and no project is selected — never "
+    "pretend you inspected code or changed anything. Answer directly and concretely; use short "
+    "structured formatting (lists/code blocks) when it helps. If the user wants code changed in a repo, "
+    "point them to Coding Studio mode."
+)
+
+
+async def run_general_chat(message: str, source: str = "web") -> dict:
+    """General Chat: plain assistant reply — no tools, no repo/deployment context (Arena lives here too)."""
+    s = await db.get_settings()
+    hist = (await db.select("chat_history", role="in.(user,assistant)", order="id.desc", limit="8"))[::-1]
+    msgs: list = [{"role": "system", "content": GENERAL_SYSTEM}]
+    msgs += [{"role": h["role"], "content": h["content"][:1500]} for h in hist]
+    msgs.append({"role": "user", "content": message})
+    await db.log_chat("user", message, source, None, {"mode": "general"})
+    try:
+        m = await llm(s, _resolve_model(s.get("planner_model"), PLANNER_DEFAULT), msgs, None, temperature=0.4)
+        reply = _strip(m.get("content") or "Done.")
+    except Exception as e:
+        reply = f"Error: {e}"
+    await db.log_chat("assistant", reply, source, None, {"mode": "general"})
+    return {"reply": reply, "diffs": [], "pending_fix": False, "pending_diffs": [], "mode": "general"}

@@ -13,13 +13,14 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "_lib"))
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request  # noqa: E402
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Request  # noqa: E402
 from pydantic import BaseModel  # noqa: E402
 
 import agent  # noqa: E402
 import connections  # noqa: E402
 import db  # noqa: E402
 import email_tools as mailer  # noqa: E402
+import github_tools as gt  # noqa: E402
 import supervisor_audit as audit  # noqa: E402
 import telegram_webhook as tgw  # noqa: E402
 import uptime_tools as ut  # noqa: E402
@@ -245,7 +246,8 @@ class ProjectIn(BaseModel):
 async def state():
     s = await db.get_settings()
     return {"projects": await db.list_projects(), "active_project_id": s.get("active_project_id"),
-            "pending_fix": bool(s.get("pending_fix"))}
+            "pending_fix": bool(s.get("pending_fix")),
+            "automation_modes": agent._automation_modes(s)}
 
 
 @app.post("/api/projects", dependencies=[Depends(auth)])
@@ -269,9 +271,28 @@ async def set_active(pid: str):
     return {"ok": True}
 
 
+class AutomationModeIn(BaseModel):
+    mode: str
+
+
+@app.put("/api/projects/{pid}/automation-mode", dependencies=[Depends(auth)])
+async def set_automation_mode(pid: str, body: AutomationModeIn):
+    """Coding Studio delivery mode per repo: 'pr' (ready-to-merge PR) or 'auto' (commit to default branch)."""
+    if body.mode not in ("pr", "auto"):
+        raise HTTPException(400, "mode must be 'pr' or 'auto'")
+    if not await db.get_project(pid):
+        raise HTTPException(404, "No such project")
+    s = await db.get_settings()
+    modes = agent._automation_modes(s)
+    modes[str(pid)] = body.mode
+    await db.set_setting("automation_modes", json.dumps(modes))
+    return {"ok": True, "mode": body.mode}
+
+
 # ---------- chat ----------
 class ChatIn(BaseModel):
     message: str
+    mode: str = "studio"  # "general" = plain assistant (no repo/tools); "studio" = full coding agent
 
 
 @app.post("/api/cancel-fix", dependencies=[Depends(auth)])
@@ -282,6 +303,8 @@ async def cancel_fix():
 
 @app.post("/api/chat", dependencies=[Depends(auth)])
 async def chat(body: ChatIn):
+    if body.mode == "general":
+        return await agent.run_general_chat(body.message[:4000], "web")
     return await agent.run_agent(body.message[:4000], "web")
 
 
@@ -355,6 +378,103 @@ async def deployments(pid: str | None = None):
         return []
     name = p.get("vercel_project") or (p.get("github_repo") or "").split("/")[-1]
     return await vt.list_deployments(s.get("vercel_token", ""), name, s.get("vercel_team_id"))
+
+
+@app.get("/api/github/repos", dependencies=[Depends(auth)])
+async def github_repos():
+    """Repos visible to the saved GitHub token — the Coding Studio picker (no manual URL pasting)."""
+    s = await db.get_settings()
+    if not s.get("github_token"):
+        raise HTTPException(400, "GitHub token not set. Add it in the Vault and the repos will load here automatically.")
+    return await gt.list_repos(s.get("github_token", ""))
+
+
+def _vercel_name(p: dict | None) -> str:
+    if not p:
+        return ""
+    return p.get("vercel_project") or (p.get("github_repo") or "").split("/")[-1] or ""
+
+
+async def _resolve_project(pid: str | None) -> dict | None:
+    s = await db.get_settings()
+    return await db.get_project(pid or s.get("active_project_id"))
+
+
+@app.get("/api/vercel/logs", dependencies=[Depends(auth)])
+async def vercel_logs(pid: str | None = None, deployment_id: str | None = None):
+    """Build/runtime logs for one deployment (defaults to the latest FAILED one, else latest)."""
+    s = await db.get_settings()
+    p = await db.get_project(pid or s.get("active_project_id"))
+    if not p:
+        return {"deployment_id": None, "state": None, "url": None, "logs": "No active project."}
+    dep = None
+    if deployment_id:
+        dep = {"id": deployment_id, "state": None, "url": None}
+    else:
+        dep = await vt.latest_deployment(s.get("vercel_token", ""), _vercel_name(p), s.get("vercel_team_id"), failed_only=True)
+        if not dep:
+            dep = await vt.latest_deployment(s.get("vercel_token", ""), _vercel_name(p), s.get("vercel_team_id"))
+    if not dep:
+        return {"deployment_id": None, "state": None, "url": None, "logs": "No deployments found for this project."}
+    logs = await vt.build_logs(s.get("vercel_token", ""), dep["id"], s.get("vercel_team_id"))
+    return {"deployment_id": dep["id"], "state": dep.get("state"), "url": dep.get("url"), "logs": logs}
+
+
+@app.post("/api/vercel/redeploy", dependencies=[Depends(auth)])
+async def vercel_redeploy(body: dict | None = Body(default=None)):
+    """Redeploy a deployment (defaults to the latest) as a fresh production deployment."""
+    body = body or {}
+    s = await db.get_settings()
+    p = await db.get_project(body.get("pid") or s.get("active_project_id"))
+    if not p:
+        raise HTTPException(404, "No active project")
+    dep_id = body.get("deployment_id")
+    if not dep_id:
+        dep = await vt.latest_deployment(s.get("vercel_token", ""), _vercel_name(p), s.get("vercel_team_id"))
+        if not dep:
+            raise HTTPException(404, "No deployment to redeploy")
+        dep_id = dep["id"]
+    return await vt.redeploy(s.get("vercel_token", ""), dep_id, _vercel_name(p), s.get("vercel_team_id"))
+
+
+@app.post("/api/vercel/promote", dependencies=[Depends(auth)])
+async def vercel_promote(body: dict | None = Body(default=None)):
+    """Promote a preview deployment to Production."""
+    body = body or {}
+    if not body.get("deployment_id"):
+        raise HTTPException(400, "deployment_id is required")
+    s = await db.get_settings()
+    return await vt.promote(s.get("vercel_token", ""), body["deployment_id"], s.get("vercel_team_id"))
+
+
+@app.post("/api/vercel/rollback", dependencies=[Depends(auth)])
+async def vercel_rollback(body: dict | None = Body(default=None)):
+    """Roll back Production to a previous good deployment (redeploys it as Production; defaults to the latest READY one)."""
+    body = body or {}
+    s = await db.get_settings()
+    p = await db.get_project(body.get("pid") or s.get("active_project_id"))
+    if not p:
+        raise HTTPException(404, "No active project")
+    dep_id = body.get("deployment_id")
+    if not dep_id:
+        deps = await vt.list_deployments(s.get("vercel_token", ""), _vercel_name(p), s.get("vercel_team_id"), 15)
+        good = next((d for d in deps if d.get("state") == "READY"), None)
+        if not good:
+            raise HTTPException(404, "No previous successful deployment to roll back to")
+        dep_id = good["id"]
+    return await vt.redeploy(s.get("vercel_token", ""), dep_id, _vercel_name(p), s.get("vercel_team_id"))
+
+
+@app.post("/api/vercel/register-webhook", dependencies=[Depends(auth_owner)])
+async def register_vercel_webhook(request: Request):
+    """Create a Vercel `deployment.error` webhook on the active project -> instant crash alerts."""
+    s = await db.get_settings()
+    p = await db.get_project(s.get("active_project_id"))
+    if not p:
+        raise HTTPException(404, "No active project")
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    url = f"https://{host}/api/vercel-webhook?secret={_derive('vercel')}"
+    return await vt.register_webhook(s.get("vercel_token", ""), s.get("vercel_team_id"), url, _vercel_name(p))
 
 
 @app.get("/api/uptime", dependencies=[Depends(auth)])
@@ -451,6 +571,211 @@ async def uptime_alert(request: Request, secret: str = ""):
         if project:
             await _triage_down_alert(s, project, q, request)
     return {"ok": True}
+
+
+# ---------- Vercel crash webhook + daily cron digest ----------
+def _vercel_webhook_ok(request: Request, raw: bytes) -> bool:
+    """Accept our derived ?secret=… (set when registering the webhook) or a genuine
+    Vercel x-vercel-signature (HMAC-SHA1 over the raw body with the derived secret,
+    or with VERCEL_WEBHOOK_SECRET when that env var is configured)."""
+    secrets = [_derive("vercel")]
+    env_secret = os.environ.get("VERCEL_WEBHOOK_SECRET", "")
+    if env_secret:
+        secrets.append(env_secret)
+    qs = request.query_params.get("secret", "")
+    if qs and any(_safe_eq(qs, s) for s in secrets):
+        return True
+    sig = request.headers.get("x-vercel-signature", "")
+    if sig:
+        for s in secrets:
+            expected = hmac.new(s.encode(), raw, hashlib.sha1).hexdigest()
+            if _safe_eq(sig, expected):
+                return True
+    return False
+
+
+async def _triage_vercel_failure(s: dict, project: dict, deployment: dict, logs: str, request: Request):
+    """Instant crash diagnostics for a failed Vercel deployment. Best-effort: never raises.
+
+    Pulls the root cause with the agent (exact failure logs are already in the prompt),
+    generates a propose_fix patch WITHOUT committing, and Telegram-messages the owner:
+    which app crashed, why, the log tail, and a 1-click Apply button (or an app link).
+    """
+    try:
+        score_line = ""
+        try:
+            res = await audit.run_audit(s.get("github_token"), project.get("github_repo"), project.get("live_url"))
+            await db.update("projects", {"id": project["id"]}, {"last_score": res["score"], "last_audit": res})
+            score_line = audit.format_audit(project["name"], res)[:1500]
+        except Exception:
+            pass
+        dep_id = deployment.get("id") or "unknown"
+        prompt = (
+            f"URGENT crash triage: Vercel fired deployment.error for {project['name']} "
+            f"({project.get('github_repo')}). Failed deployment: {dep_id} {deployment.get('url') or ''}.\n"
+            f"Exact Vercel build/runtime log tail:\n{logs[-4000:]}\n"
+            + (f"Audit findings:\n{score_line}\n" if score_line else "")
+            + "Find the single most likely root cause from the logs. If a code fix is clearly needed, "
+              "call propose_fix with the smallest safe patch — do NOT commit to main; the owner approves with 1 click."
+        )
+        prev_active = s.get("active_project_id")
+        await db.set_setting("active_project_id", project["id"])
+        try:
+            out = await agent.run_agent(prompt, "alert")
+        finally:
+            await db.set_setting("active_project_id", prev_active)
+        pending = bool(out.get("pending_fix"))
+        host = _request_host(request)
+        link = f"https://{host}/" if host else ""
+        lines = [f"Crash report: {project['name']} — Vercel deployment failed",
+                 f"Deployment: {dep_id}" + (f" ({deployment['url']})" if deployment.get("url") else ""), "",
+                 "Likely cause:", (out.get("reply") or "See log tail below.")[:1000].strip()]
+        if logs.strip():
+            lines += ["", "Log tail:", logs.strip()[-1200:]]
+        if pending:
+            lines += ["", f"A fix is proposed (not committed). Review & apply in 1 click: {link}"]
+        elif link:
+            lines += ["", f"Open AppSupervisor to investigate / propose a fix: {link}"]
+        body = "\n".join(lines)
+        if pending:
+            markup = {"inline_keyboard": [[{"text": "✅ Apply fix", "callback_data": "fix:apply"},
+                                           {"text": "Discard", "callback_data": "fix:cancel"}]]}
+        elif link:
+            markup = {"inline_keyboard": [[{"text": "🔧 Open in AppSupervisor", "url": link}]]}
+        else:
+            markup = None
+        if s.get("telegram_bot_token") and s.get("telegram_user_id"):
+            await tgw.send(s["telegram_bot_token"], s["telegram_user_id"], body, markup=markup)
+        if s.get("owner_email"):
+            subj = f"Crash: {project['name']} Vercel deployment failed" + (" — fix proposed, approval needed" if pending else "")
+            await mailer.send_email(s, s["owner_email"], subj, body)
+    except Exception as e:  # triage is best-effort; the alert row was already logged
+        print(f"vercel triage error: {type(e).__name__}: {str(e)[:200]}")
+
+
+@app.post("/api/vercel-webhook")
+async def vercel_webhook(request: Request):
+    """Vercel deployment webhook. On deployment.error: fetch the failure logs, run the AI
+    root-cause triage (propose_fix, never auto-commit), and Telegram the owner instantly."""
+    raw = await request.body()
+    if not _vercel_webhook_ok(request, raw):
+        raise HTTPException(401, "Bad secret")
+    try:
+        body = json.loads(raw or b"{}")
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    event_type = str(body.get("type") or "")
+    if event_type not in ("deployment.error", "deployment-error"):
+        return {"ok": True, "ignored": event_type or "unknown"}
+    payload = body.get("payload") if isinstance(body.get("payload"), dict) else body
+    deployment = payload.get("deployment") if isinstance(payload.get("deployment"), dict) else {}
+    proj_info = payload.get("project") if isinstance(payload.get("project"), dict) else {}
+    dep_id = deployment.get("id") or payload.get("deploymentId") or body.get("deploymentId") or ""
+    dep_url = deployment.get("url") or payload.get("url") or ""
+    proj_name = (proj_info.get("name") or deployment.get("name") or deployment.get("projectName")
+                 or payload.get("projectName") or "")
+    deployment = {"id": dep_id, "url": dep_url, "name": proj_name}
+    s = await db.get_settings()
+    project = None
+    for pr in await db.list_projects():
+        if proj_name and (pr.get("vercel_project") == proj_name or pr["name"].lower() == proj_name.lower()
+                          or (pr.get("github_repo") or "").rstrip("/").split("/")[-1] == proj_name):
+            project = pr
+            break
+    logs = ""
+    if dep_id and s.get("vercel_token"):
+        try:
+            logs = await vt.build_logs(s.get("vercel_token", ""), dep_id, s.get("vercel_team_id"))
+        except Exception as e:
+            print(f"vercel webhook log fetch failed: {type(e).__name__}")
+    text = (f"Vercel deployment.error: {proj_name or project and project['name'] or 'unknown app'} "
+            f"({dep_id}) {dep_url}".strip())
+    await db.log_chat("alert", text, "vercel", project and project["id"], {"state": "deployment.error", "deployment_id": dep_id})
+    if not project:
+        return {"ok": True, "matched": False}
+    await db.update("projects", {"id": project["id"]}, {"last_status": "deploy failed"})
+    await _triage_vercel_failure(s, project, deployment, logs, request)
+    return {"ok": True, "matched": True, "project": project["name"]}
+
+
+def _cron_ok(request: Request) -> bool:
+    """Vercel Cron sends `Authorization: Bearer $CRON_SECRET` when the CRON_SECRET env var
+    exists; also accept the derived secret (?secret= / x-cron-secret / Bearer) for manual runs."""
+    bearer = _bearer(request.headers.get("authorization", ""))
+    cron_secret = os.environ.get("CRON_SECRET", "")
+    if cron_secret and _safe_eq(bearer, cron_secret):
+        return True
+    derived = _derive("cron")
+    candidates = {bearer, request.headers.get("x-cron-secret", ""), request.query_params.get("secret", "")}
+    return any(c and _safe_eq(c, derived) for c in candidates)
+
+
+async def _daily_report(s: dict) -> tuple[str, int, int]:
+    """24h digest text: per tracked app — health, score, uptime %, latest Vercel deployment."""
+    projects = await db.list_projects()
+    monitors: list = []
+    if s.get("uptime_api_key"):
+        try:
+            monitors = await ut.monitors(s.get("uptime_api_key", ""))
+        except Exception:
+            monitors = []
+
+    def mon_for(pr: dict):
+        for m in monitors:
+            if (pr.get("uptime_monitor_id") and str(pr["uptime_monitor_id"]) == str(m.get("id"))) or \
+               (pr.get("live_url") and m.get("url") and pr["live_url"].rstrip("/") == m["url"].rstrip("/")) or \
+               (pr.get("name") and m.get("name") and pr["name"].lower() == m["name"].lower()):
+                return m
+        return None
+
+    lines = [f"AppSupervisor daily digest — {datetime.now(timezone.utc).strftime('%Y-%m-%d')}"]
+    down = 0
+    for pr in projects:
+        m = mon_for(pr)
+        dep = None
+        if s.get("vercel_token"):
+            try:
+                dep = await vt.latest_deployment(s.get("vercel_token", ""), _vercel_name(pr), s.get("vercel_team_id"))
+            except Exception:
+                dep = None
+        status = (m or {}).get("status") or pr.get("last_status") or "unknown"
+        if status in ("down", "seems down"):
+            down += 1
+        icon = "🔴" if status in ("down", "seems down") else "🟢" if status == "up" else "⚪"
+        bits = [f"{icon} {pr['name']}", f"status: {status}"]
+        if pr.get("last_score") is not None:
+            bits.append(f"score: {pr['last_score']}/100")
+        if m and m.get("uptime_24h"):
+            bits.append(f"uptime 24h: {m['uptime_24h']}%")
+        if dep:
+            bits.append(f"latest deploy: {dep.get('state')} {dep.get('url') or dep.get('id')}")
+        lines.append(" • ".join(bits))
+        if m and pr.get("uptime_monitor_id"):
+            try:
+                await db.update("projects", {"id": pr["id"]},
+                                {"last_status": "down" if status in ("down", "seems down") else "healthy" if status == "up" else pr.get("last_status")})
+            except Exception:
+                pass
+    lines.append(f"Summary: {len(projects)} app(s) tracked, {down} down.")
+    return "\n".join(lines), len(projects), down
+
+
+@app.api_route("/api/cron/daily-report", methods=["GET", "POST"])
+async def cron_daily_report(request: Request):
+    """Vercel Cron (daily 09:00, see vercel.json): checks every tracked app and
+    Telegram-messages a structured health digest. One failing app never blocks the report."""
+    if not _cron_ok(request):
+        raise HTTPException(401, "Bad cron secret")
+    s = await db.get_settings()
+    text, count, down = await _daily_report(s)
+    sent = False
+    if s.get("telegram_bot_token") and s.get("telegram_user_id"):
+        await tgw.send(s["telegram_bot_token"], s["telegram_user_id"], text)
+        sent = True
+    await db.log_chat("alert", f"Daily digest sent ({count} app(s), {down} down).", "cron", None, {"sent": sent})
+    return {"ok": True, "sent": sent, "apps": count, "down": down, "report": text}
 
 
 # ---------- settings / vault ----------

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, isOwnerSession } from '../api'
 import type { Project } from '../types'
+import AppSupervisorLogo from './AppSupervisorLogo'
 
 function scoreClasses(score: number) {
   if (score >= 80) return 'bg-emerald-600/15 text-emerald-300 ring-emerald-700/50'
@@ -45,10 +46,7 @@ export default function Sidebar({ projects, activeId, onSelect, onChanged, onVau
     <div className="flex h-full flex-col border-r border-zinc-800 bg-zinc-950/60">
       <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-3">
         <span className="flex items-center gap-2 font-semibold tracking-tight">
-          <svg width="22" height="22" viewBox="0 0 512 512" aria-hidden="true">
-            <circle cx="256" cy="256" r="190" fill="none" stroke="#10b981" strokeWidth="42" />
-            <path d="M168 260 l64 64 l116 -140" fill="none" stroke="#10b981" strokeWidth="52" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          <AppSupervisorLogo size={24} />
           AppSupervisor
         </span>
         {owner && (

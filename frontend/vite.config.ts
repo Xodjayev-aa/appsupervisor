@@ -26,6 +26,8 @@ export default defineConfig({
   ],
   server: {
     host: true,
+    // Dev-only: accept the Arena preview host (*.e2b.app) as well as localhost.
+    allowedHosts: true,
     proxy: { '/api': 'http://127.0.0.1:8000' },
   },
 })

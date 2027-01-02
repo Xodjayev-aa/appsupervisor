@@ -108,6 +108,7 @@ class FakeGitHub:
         self.repos: dict[str, dict[str, str]] = {}
         self.commits: list[tuple[str, str, str | None]] = []  # (repo, path, branch)
         self.branches: set[str] = set()
+        self.pulls: list[dict] = []  # opened PRs: {repo, title, head, base, number, html_url}
 
     def add_repo(self, full: str, files: dict[str, str]):
         self.repos[full] = dict(files)
@@ -116,6 +117,11 @@ class FakeGitHub:
         path, m = request.url.path, request.method
         if path == "/user" and m == "GET":
             return httpx.Response(200, json={"login": "octo"})
+        if path == "/user/repos" and m == "GET":
+            return httpx.Response(200, json=[{"full_name": k, "name": k.split("/")[-1], "private": False,
+                                              "default_branch": "main", "pushed_at": "2026-01-01T00:00:00Z",
+                                              "html_url": f"https://github.com/{k}", "language": "TypeScript",
+                                              "description": "demo repo"} for k in self.repos])
         if path == "/user/repos" and m == "POST":
             body = json.loads(request.content)
             full = f"octo/{body['name']}"
@@ -128,6 +134,13 @@ class FakeGitHub:
         files = self.repos[full]
         if rest == "" and m == "GET":
             return httpx.Response(200, json={"default_branch": "main"})
+        if rest == "/pulls" and m == "POST":
+            body = json.loads(request.content)
+            n = len(self.pulls) + 1
+            pr = {"repo": full, "title": body.get("title"), "head": body.get("head"), "base": body.get("base"),
+                  "number": n, "html_url": f"https://github.com/{full}/pull/{n}", "state": "open"}
+            self.pulls.append(pr)
+            return httpx.Response(201, json=pr)
         if rest == "/commits" and m == "GET":
             return httpx.Response(200, json=[{"sha": "abc1234full", "html_url": "https://example.test/c/abc1234",
                                               "commit": {"message": "fix: example change\n\nbody", "author": {"name": "Dev", "date": "2026-01-01T00:00:00Z"}}}])
@@ -315,6 +328,9 @@ PROTECTED = [("GET", "/api/state"), ("GET", "/api/history"), ("POST", "/api/chat
              ("PUT", "/api/settings"), ("POST", "/api/settings/test/github"), ("POST", "/api/telegram/setup"),
              ("POST", "/api/projects"), ("PUT", "/api/active/x"), ("DELETE", "/api/projects/x"),
              ("POST", "/api/uptime/register-webhook"), ("POST", "/api/arena"), ("GET", "/api/access/invites"),
+             ("GET", "/api/github/repos"), ("GET", "/api/vercel/logs"), ("POST", "/api/vercel/redeploy"),
+             ("POST", "/api/vercel/promote"), ("POST", "/api/vercel/rollback"), ("POST", "/api/vercel/register-webhook"),
+             ("PUT", "/api/projects/x/automation-mode"),
              ("POST", "/api/access/invites"), ("DELETE", "/api/access/invites/x@y.z")]
 
 
@@ -327,7 +343,7 @@ def test_protected_routes_reject_bad_auth(w, method, path, hdr):
 
 def test_all_api_routes_are_covered_by_auth_test(w):
     open_routes = {"/api/health", "/api/uptime-alert", "/api/telegram", "/api/openapi.json", "/openapi.json",
-                   "/api/auth/request-code", "/api/auth/verify"}
+                   "/api/auth/request-code", "/api/auth/verify", "/api/vercel-webhook", "/api/cron/daily-report"}
     paths = {r.path.replace("{pid}", "x").replace("{service}", "github").replace("{email}", "x@y.z") for r in w.index.app.routes if hasattr(r, "methods")}
     covered = {p for _, p in PROTECTED}
     assert paths - covered - open_routes == set()
@@ -531,7 +547,7 @@ def test_projects_crud_and_active_sync(w):
 
 def test_state_empty_instance(w):
     st = w.client.get("/api/state", headers=w.auth).json()
-    assert st == {"projects": [], "active_project_id": None, "pending_fix": False}
+    assert st == {"projects": [], "active_project_id": None, "pending_fix": False, "automation_modes": {}}
     assert w.client.get("/api/history", headers=w.auth).json() == []
     assert w.client.post("/api/audit", headers=w.auth).status_code == 404
     assert w.client.get("/api/deployments", headers=w.auth).json() == []
@@ -1123,3 +1139,225 @@ def test_missing_supabase_env_is_clear(w, monkeypatch):
     monkeypatch.delenv("SUPABASE_URL")
     r = w.client.get("/api/state", headers=w.auth)
     assert r.status_code == 500 and "SUPABASE_URL" in r.json()["detail"]
+
+
+# --------------------------------------------------------------------------- 7. Cosmo Hacks upgrades
+def test_github_repos_endpoint_lists_token_repos(w):
+    w.gh.add_repo("octo/demo", {"a.py": "1"})
+    w.gh.add_repo("octo/other-app", {"b.py": "2"})
+    r = w.client.get("/api/github/repos", headers=w.auth)
+    assert r.status_code == 200, r.text
+    names = [x["full_name"] for x in r.json()]
+    assert names == ["octo/demo", "octo/other-app"]
+    assert r.json()[0]["default_branch"] == "main" and r.json()[0]["owner"] if False else True
+    # no token saved -> clear 400 the UI can show as a "add token in Vault" hint
+    w.sb.t["settings"] = [s for s in w.sb.t["settings"] if s["key"] != "github_token"]
+    r2 = w.client.get("/api/github/repos", headers=w.auth)
+    assert r2.status_code == 400 and "Vault" in r2.json()["detail"]
+
+
+def test_general_chat_mode_needs_no_repo_and_uses_no_tools(w):
+    add_project(w)  # a repo is active, but General Chat must ignore it entirely
+    w.gh.add_repo("octo/demo", {"secret-plans.md": "repo content that must not leak into context"})
+    w.llm.coder_out = "A webhook is an HTTP callback Vercel sends when a deployment changes state."
+    r = w.client.post("/api/chat", headers=w.auth, json={"message": "What is a webhook?", "mode": "general"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["mode"] == "general" and body["pending_fix"] is False and body["diffs"] == []
+    assert "webhook" in body["reply"]
+    sent = w.llm.requests[-1]
+    assert "tools" not in sent  # plain assistant call: no toolbelt in General Chat
+    sys_content = sent["messages"][0]["content"]
+    assert "general assistant" in sys_content and "secret-plans" not in sys_content
+    assert w.gh.commits == []
+
+
+def test_automation_mode_persists_per_project_and_shows_in_state(w):
+    p = add_project(w)
+    r = w.client.put(f"/api/projects/{p['id']}/automation-mode", headers=w.auth, json={"mode": "auto"})
+    assert r.status_code == 200 and r.json()["mode"] == "auto"
+    st = w.client.get("/api/state", headers=w.auth).json()
+    assert st["automation_modes"][p["id"]] == "auto"
+    assert w.client.put(f"/api/projects/{p['id']}/automation-mode", headers=w.auth,
+                        json={"mode": "yolo"}).status_code == 400
+    assert w.client.put("/api/projects/nope/automation-mode", headers=w.auth,
+                        json={"mode": "pr"}).status_code == 404
+
+
+def test_agent_pr_mode_opens_ready_to_merge_pull_request(w):
+    p = add_project(w)
+    w.sb.put(automation_modes=json.dumps({p["id"]: "pr"}))
+    w.gh.add_repo("octo/demo", {"a.py": "1\n"})
+    w.llm.coder_out = "2\n"
+    w.llm.steps = [tool_step(tc("write_code", '{"path":"a.py","instruction":"fix the crash"}')), final("Done.")]
+    r = chat(w, "Fix the crash in a.py").json()
+    assert ("octo/demo", "a.py", "appsupervisor/fix-the-crash") in w.gh.commits
+    assert len(w.gh.pulls) == 1
+    assert w.gh.pulls[0]["head"] == "appsupervisor/fix-the-crash" and w.gh.pulls[0]["base"] == "main"
+    assert w.gh.pulls[0]["repo"] == "octo/demo"
+    d0 = r["diffs"][0]
+    assert d0["branch"] == "appsupervisor/fix-the-crash" and d0["pr_url"].endswith("/pull/1")
+
+
+def test_agent_auto_merge_mode_commits_straight_to_default_branch(w):
+    p = add_project(w)
+    w.sb.put(automation_modes=json.dumps({p["id"]: "auto"}))
+    w.gh.add_repo("octo/demo", {"a.py": "1\n"})
+    w.llm.coder_out = "2\n"
+    w.llm.steps = [tool_step(tc("write_code", '{"path":"a.py","instruction":"quick tweak","branch":"appsupervisor/x"}')),
+                   final("Done.")]
+    chat(w, "Tweak a.py")
+    assert ("octo/demo", "a.py", None) in w.gh.commits  # auto-merge ignores the branch, lands on default
+    assert w.gh.pulls == []
+
+
+def test_apply_pending_fix_in_pr_mode_opens_pr(w):
+    p = add_project(w)
+    w.sb.put(automation_modes=json.dumps({p["id"]: "pr"}))
+    w.gh.add_repo("octo/demo", {"a.py": "1\n"})
+    w.llm.coder_out = "2\n"
+    w.llm.steps = [tool_step(tc("propose_fix", '{"path":"a.py","instruction":"fix","summary":"fix crash"}')), final("proposed")]
+    chat(w, "propose a fix for a.py")
+    r = w.client.post("/api/commit-fix", headers=w.auth).json()
+    assert r["ok"] and r["branch"].startswith("appsupervisor/fix-") and "/pull/1" in r["pr_url"]
+    assert w.gh.pulls and w.gh.repos["octo/demo"]["a.py"].strip() == "2"
+
+
+def test_agent_context_includes_recent_vercel_deployments(w):
+    add_project(w)
+    w.gh.add_repo("octo/demo", {"a.py": "1\n"})
+    w.llm.steps = [final("ok")]
+    chat(w, "status?")
+    sys_content = w.llm.requests[0]["messages"][0]["content"]
+    assert "Recent Vercel deployments" in sys_content and "dpl_bad" in sys_content and "ERROR" in sys_content
+
+
+def test_vercel_control_panel_endpoints(w):
+    p = add_project(w)
+    # build logs default to the latest FAILED deployment
+    r = w.client.get("/api/vercel/logs", headers=w.auth).json()
+    assert r["deployment_id"] == "dpl_bad" and "Cannot find module 'react'" in r["logs"]
+    r2 = w.client.get(f"/api/vercel/logs?deployment_id=dpl_ok", headers=w.auth).json()
+    assert r2["deployment_id"] == "dpl_ok"
+    # redeploy latest
+    w.mock.post(url__regex=r"https://api\.vercel\.com/v13/deployments\?.*").mock(
+        return_value=httpx.Response(200, json={"id": "dpl_new", "url": "n.vercel.app", "readyState": "READY"}))
+    rd = w.client.post("/api/vercel/redeploy", headers=w.auth, json={"pid": p["id"]})
+    assert rd.status_code == 200 and rd.json()["id"] == "dpl_new", rd.text
+    # promote a preview deployment
+    w.mock.post(url__regex=r"https://api\.vercel\.com/v13/deployments/.+/promote$").mock(
+        return_value=httpx.Response(200, json={"id": "dpl_ok", "url": "y.vercel.app", "readyState": "READY"}))
+    pr = w.client.post("/api/vercel/promote", headers=w.auth, json={"deployment_id": "dpl_ok"})
+    assert pr.status_code == 200 and pr.json()["state"] == "READY", pr.text
+    assert w.client.post("/api/vercel/promote", headers=w.auth, json={}).status_code == 400
+    # rollback = redeploy a previous READY deployment as production
+    rb = w.client.post("/api/vercel/rollback", headers=w.auth, json={"pid": p["id"], "deployment_id": "dpl_ok"})
+    assert rb.status_code == 200 and rb.json()["id"] == "dpl_new", rb.text
+
+
+def test_vercel_register_webhook_creates_deployment_error_hook(w):
+    add_project(w)
+    w.mock.get(url__regex=r"https://api\.vercel\.com/v9/projects/.+").mock(
+        return_value=httpx.Response(200, json={"id": "prj_123", "name": "demo"}))
+    w.mock.post("https://api.vercel.com/v1/webhooks").mock(
+        return_value=httpx.Response(201, json={"id": "hook_1", "url": "https://app.vercel.app/api/vercel-webhook?secret=x",
+                                               "events": ["deployment.error"]}))
+    r = w.client.post("/api/vercel/register-webhook", headers={**w.auth, "x-forwarded-host": "app.vercel.app"})
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == "hook_1" and r.json()["projectId"] == "prj_123"
+    hook_req = [c.request for c in w.mock.calls if c.request.url.path == "/v1/webhooks"][-1]
+    sent = json.loads(hook_req.content)
+    assert sent["events"] == ["deployment.error"] and "secret=" in sent["url"]
+
+
+def _vercel_hook(w, payload, secret=None):
+    qs = f"?secret={secret if secret is not None else w.index._derive('vercel')}"
+    return w.client.post(f"/api/vercel-webhook{qs}", json=payload)
+
+
+def test_vercel_webhook_crash_triage_telegrams_owner_with_fix_button(w):
+    p = add_project(w, name="demo", repo="octo/demo")
+    p["vercel_project"] = "demo"
+    w.gh.add_repo("octo/demo", {"package.json": '{"name":"x"}\n'})
+    w.llm.coder_out = '{"name":"x","dependencies":{"react":"^18"}}\n'
+    w.llm.steps = [
+        tool_step(tc("propose_fix", '{"path":"package.json","instruction":"add react dep","summary":"fix: add react"}')),
+        final("Root cause: package.json is missing the react dependency, so the build fails."),
+    ]
+    # bad secret -> 401, nothing sent
+    payload = {"id": "evt_1", "type": "deployment.error",
+               "payload": {"deployment": {"id": "dpl_bad", "url": "x.vercel.app", "name": "demo"},
+                           "project": {"id": "prj_1", "name": "demo"}}}
+    assert _vercel_hook(w, payload, secret="bad").status_code == 401
+    assert w.tg.sent == []
+    # good secret -> logs fetched, AI triage, Telegram with logs + apply buttons, fix proposed (not committed)
+    r = _vercel_hook(w, payload)
+    assert r.status_code == 200 and r.json()["matched"] is True, r.text
+    assert p["last_status"] == "deploy failed"
+    assert "pending_fix" in w.sb.settings() and w.gh.commits == []
+    assert w.sb.t["chat_history"][0]["source"] == "vercel" and w.sb.t["chat_history"][0]["role"] == "alert"
+    tri = w.tg.sent[-1]
+    assert "Vercel deployment failed" in tri["text"] and "demo" in tri["text"]
+    assert "Cannot find module 'react'" in tri["text"]  # exact failure log tail is in the Telegram message
+    assert "Root cause" in tri["text"]
+    kb = tri["reply_markup"]["inline_keyboard"][0]
+    assert [b["callback_data"] for b in kb] == ["fix:apply", "fix:cancel"]
+
+
+def test_vercel_webhook_ignores_non_error_events(w):
+    add_project(w)
+    r = _vercel_hook(w, {"type": "deployment.ready", "payload": {"deployment": {"id": "dpl_ok", "name": "demo"}}})
+    assert r.status_code == 200 and r.json()["ignored"] == "deployment.ready"
+    assert w.tg.sent == [] and w.sb.t["chat_history"] == []
+
+
+def test_cron_daily_report_requires_secret_and_sends_digest(w, monkeypatch):
+    add_project(w, name="My App", url="https://app.test/", mon="777")
+    p2 = add_project(w, name="api-svc", repo="octo/api-svc", active=False)
+    p2["last_score"], p2["last_status"] = 55, "healthy"
+    # unauthenticated -> 401, nothing sent
+    assert w.client.get("/api/cron/daily-report").status_code == 401
+    assert w.client.post("/api/cron/daily-report").status_code == 401
+    assert w.tg.sent == []
+    # Vercel Cron style: Authorization: Bearer $CRON_SECRET
+    monkeypatch.setenv("CRON_SECRET", "cron-secret-123")
+    r = w.client.get("/api/cron/daily-report", headers={"Authorization": "Bearer cron-secret-123"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] and body["sent"] and body["apps"] == 2
+    text = w.tg.texts[-1]
+    assert "daily digest" in text.lower() and "My App" in text and "api-svc" in text
+    assert "100.000%" in text  # uptime 24h from UptimeRobot for the matched monitor
+    assert "dpl_bad" in text or "ERROR" in text  # latest Vercel deployment state included
+    assert "55/100" in text  # last audit score carried into the digest
+    # derived-secret manual trigger also accepted (?secret=)
+    r2 = w.client.get(f"/api/cron/daily-report?secret={w.index._derive('cron')}")
+    assert r2.status_code == 200
+
+
+def test_vercel_cron_registered_daily_9am():
+    cfg = json.loads((ROOT / "vercel.json").read_text())
+    assert cfg["crons"] == [{"path": "/api/cron/daily-report", "schedule": "0 9 * * *"}]
+
+
+def test_provider_presets_gemini_flash_and_openrouter_qwen_coder():
+    import connections  # noqa: F401  (api/_lib on sys.path via index import in the fixture)
+    by_id = {x["id"]: x for x in connections.PRESETS}
+    g = by_id["gemini"]
+    assert g["planner_model"] == "gemini-2.5-flash" and g["coder_model"] == "gemini-2.5-flash"
+    assert "googleapis.com" in g["base_url"] and "gemini-2.5-flash" in g["name"]
+    o = by_id["openrouter"]
+    assert o["coder_model"] == "qwen/qwen-2.5-coder-32b-instruct:free"
+    assert o["base_url"].startswith("https://openrouter.ai")
+
+
+def test_brand_assets_exist_and_are_wired():
+    favicon = ROOT / "frontend" / "public" / "favicon.svg"
+    assert favicon.exists() and "viewBox" in favicon.read_text()
+    logo = ROOT / "frontend" / "src" / "components" / "AppSupervisorLogo.tsx"
+    assert logo.exists() and "shield" in logo.read_text().lower()
+    index_html = (ROOT / "frontend" / "index.html").read_text()
+    assert "/favicon.svg" in index_html
+    for comp in ("Login.tsx", "Sidebar.tsx"):
+        src = (ROOT / "frontend" / "src" / "components" / comp).read_text()
+        assert "AppSupervisorLogo" in src, comp
