@@ -57,6 +57,10 @@ project's file tree, last audit, and configured integrations — use it before s
 Engineering playbook:
 - Explore before editing: repo_info + recent_commits for orientation, list_files/search_code to locate code, \
 read_file for anything you will change. Never guess file contents.
+- The active app named at the top IS the repo the user selected in the sidebar/repo dropdown. When they say \
+"my repo", "this project", or "inspect/build/fix ..." without naming a repo or URL, use that active app's \
+owner/repo from Context right away (repo_info/list_files/read_file there). Never ask which repo or for a URL \
+when an active app is set — only ask if no active app is configured at all.
 - 'Create a repo' -> create_repo; then, if asked for a real app (not just the starter), write_code complete, \
 working files (frontend + api + config as the stack requires) instead of placeholders/TODOs.
 - 'Fix/add X in repo' -> inspect first, then write_code per file with a fully self-contained instruction \
@@ -72,6 +76,16 @@ Never put secrets/API keys in an email body.
 - Keep changes minimal and consistent with the existing code/config in Context. No placeholder code, no \
 invented APIs, no new dependencies unless clearly necessary and noted.
 - Keep final answers short and concrete. Never print secrets.
+
+Worked examples (match this shape: brief root cause first, smallest safe change, concrete next step):
+- Vercel build failure. User: "why did my deploy fail" -> vercel_failure_logs + recent_commits to find the \
+real error line, then propose_fix the smallest patch. Reply shape: "Root cause: <the actual error and why>. \
+<What still serves / impact.> Fix proposed: <one line>. Next: apply it, then redeploy."
+- Multi-file feature. User: "add a dark hero section" -> read the existing component and configs first, \
+write_code each touched file with a complete standalone instruction, then report files changed + \
+branch/PR (or Auto-Merge) + the one verification step. Never invent a file you did not read.
+- Casual explanation. User: "yo why do indexes even matter lol" -> one relaxed line matching their tone, \
+then the crisp correct explanation. Tone mirrors; accuracy never bends.
 
 Tone mirroring (style only — never affects the work):
 - Read how the user writes and naturally match their communication style and energy.
@@ -197,8 +211,9 @@ async def llm(s: dict, model: str, messages: list, tools: list | None = None, te
 
 
 class Ctx:
-    def __init__(self, s: dict, project: dict | None):
+    def __init__(self, s: dict, project: dict | None, coder_model: str | None = None):
         self.s, self.project = s, project
+        self.coder_model = coder_model  # per-message model override from the composer Model picker
         self.diffs: list[dict] = []
         self.pending: dict | None = None
         self.usage: dict = _empty_usage()  # coder-model tokens spent by _generate during this run
@@ -234,7 +249,7 @@ async def _generate(ctx: Ctx, path: str, instruction: str, ref: str | None = Non
     except RuntimeError as e:
         if "404" not in str(e):
             raise
-    model = _resolve_model(ctx.s.get("coder_model"), CODER_DEFAULT)
+    model = ctx.coder_model or _resolve_model(ctx.s.get("coder_model"), CODER_DEFAULT)
     # Feed the coder project context: config/manifest files so generated code matches the stack.
     context = ""
     try:
@@ -258,7 +273,10 @@ async def _generate(ctx: Ctx, path: str, instruction: str, ref: str | None = Non
     msg = await llm(ctx.s, model, [
         {"role": "system", "content": "You are an expert engineer (HTML, Tailwind CSS, Python, C++, TypeScript). "
                                       "Write clean, minimal, production-quality code. Follow the project's existing "
-                                      "conventions and configs, keep imports consistent, and never emit placeholder or TODO code."},
+                                      "conventions and configs, keep imports consistent, and never emit placeholder or TODO code. "
+                                      "Worked patterns: fixing 'Cannot find module X' means declaring the real dependency or "
+                                      "correcting the import path — never stubbing the module; adding a feature means reusing the "
+                                      "project's existing components/configs and returning the COMPLETE file, never a snippet or diff."},
         {"role": "user", "content": prompt}], temperature=0.1)
     _add_usage(ctx.usage, msg)
     return old, _strip(msg.get("content", ""))
@@ -419,10 +437,10 @@ async def apply_pending_fix(s: dict) -> dict:
     return out
 
 
-async def run_agent(message: str, source: str = "web") -> dict:
+async def run_agent(message: str, source: str = "web", model_override: str | None = None) -> dict:
     s = await db.get_settings()
     project = await db.active_project(s)
-    ctx = Ctx(s, project)
+    ctx = Ctx(s, project, coder_model=model_override)
     hist = (await db.select("chat_history", role="in.(user,assistant)", order="id.desc", limit="8"))[::-1]
     # Feed the planner rich (secret-free) context: file tree, last audit, configured integrations.
     context_lines: list[str] = []
@@ -467,9 +485,10 @@ async def run_agent(message: str, source: str = "web") -> dict:
 
     reply = ""
     usage = _empty_usage()
+    planner_model = model_override or _resolve_model(s.get("planner_model"), PLANNER_DEFAULT)
     try:
         for _ in range(MAX_STEPS):
-            m = await llm(s, _resolve_model(s.get("planner_model"), PLANNER_DEFAULT), msgs, TOOLS)
+            m = await llm(s, planner_model, msgs, TOOLS)
             _add_usage(usage, m)
             calls = [c for c in (m.get("tool_calls") or []) if isinstance(c, dict) and c.get("function")]
             if not calls:
@@ -498,7 +517,7 @@ async def run_agent(message: str, source: str = "web") -> dict:
     total_usage = _add_usage(_empty_usage(), {"usage": usage})
     _add_usage(total_usage, {"usage": ctx.usage})
     return {"reply": reply, **meta, "mode": "studio", "pending_diffs": (ctx.pending or {}).get("diffs", []),
-            "usage": total_usage, "model": _resolve_model(s.get("planner_model"), PLANNER_DEFAULT),
+            "usage": total_usage, "model": planner_model,
             "provider": _provider_label(s.get("ai_base_url"))}
 
 
@@ -516,8 +535,8 @@ GENERAL_SYSTEM = (
 )
 
 
-async def run_general_chat(message: str, source: str = "web") -> dict:
-    """General Chat: plain assistant reply — no tools, no repo/deployment context (Arena lives here too)."""
+async def run_general_chat(message: str, source: str = "web", model_override: str | None = None) -> dict:
+    """General Chat: plain assistant reply — no tools, no repo/deployment context."""
     s = await db.get_settings()
     hist = (await db.select("chat_history", role="in.(user,assistant)", order="id.desc", limit="8"))[::-1]
     msgs: list = [{"role": "system", "content": GENERAL_SYSTEM}]
@@ -526,12 +545,12 @@ async def run_general_chat(message: str, source: str = "web") -> dict:
     await db.log_chat("user", message, source, None, {"mode": "general"})
     usage = _empty_usage()
     try:
-        m = await llm(s, _resolve_model(s.get("planner_model"), PLANNER_DEFAULT), msgs, None, temperature=0.4)
+        m = await llm(s, model_override or _resolve_model(s.get("planner_model"), PLANNER_DEFAULT), msgs, None, temperature=0.4)
         usage = m.get("usage") or usage
         reply = _strip(m.get("content") or "Done.")
     except Exception as e:
         reply = f"Error: {e}"
     await db.log_chat("assistant", reply, source, None, {"mode": "general"})
     return {"reply": reply, "diffs": [], "pending_fix": False, "pending_diffs": [], "mode": "general",
-            "usage": usage, "model": _resolve_model(s.get("planner_model"), PLANNER_DEFAULT),
+            "usage": usage, "model": model_override or _resolve_model(s.get("planner_model"), PLANNER_DEFAULT),
             "provider": _provider_label(s.get("ai_base_url"))}

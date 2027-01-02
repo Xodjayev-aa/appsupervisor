@@ -293,6 +293,7 @@ async def set_automation_mode(pid: str, body: AutomationModeIn):
 class ChatIn(BaseModel):
     message: str
     mode: str = "studio"  # "general" = plain assistant (no repo/tools); "studio" = full coding agent
+    model: str | None = None  # optional per-message model override (composer Model picker); None = Vault preset
 
 
 @app.post("/api/cancel-fix", dependencies=[Depends(auth)])
@@ -303,9 +304,10 @@ async def cancel_fix():
 
 @app.post("/api/chat", dependencies=[Depends(auth)])
 async def chat(body: ChatIn):
+    override = body.model or None
     if body.mode == "general":
-        return await agent.run_general_chat(body.message[:4000], "web")
-    return await agent.run_agent(body.message[:4000], "web")
+        return await agent.run_general_chat(body.message[:4000], "web", model_override=override)
+    return await agent.run_agent(body.message[:4000], "web", model_override=override)
 
 
 class ArenaIn(BaseModel):

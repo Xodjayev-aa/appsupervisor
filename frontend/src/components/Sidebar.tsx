@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Code, Columns2, KeyRound, Lock, MessageSquare, Plus, Settings, ShieldCheck, SquarePen, Trash2, X } from 'lucide-react'
+import { Code, KeyRound, Lock, MessageSquare, Plus, Settings, ShieldCheck, SquarePen, Trash2, X } from 'lucide-react'
 import { api, isOwnerSession } from '../api'
 import type { Project, WorkspaceMode } from '../types'
 import { LogoLockup } from './AppSupervisorLogo'
 
-export type NavTarget = 'general' | 'studio' | 'arena'
+export type NavTarget = 'general' | 'studio'
 
 function scoreClasses(score: number) {
   if (score >= 80) return 'bg-emerald-500/10 text-emerald-300 ring-emerald-500/25'
@@ -45,7 +45,7 @@ function NavRow({ icon, label, active, onClick }: { icon: ReactNode; label: stri
   )
 }
 
-export default function Sidebar({ projects, activeId, onSelect, onChanged, onVault, onLock, mode, arenaMode, onModeNav, onNewChat, onSettings }: {
+export default function Sidebar({ projects, activeId, onSelect, onChanged, onVault, onLock, mode, onModeNav, onNewChat, onSettings }: {
   projects: Project[]
   activeId: string | null
   onSelect: (id: string) => void
@@ -53,7 +53,6 @@ export default function Sidebar({ projects, activeId, onSelect, onChanged, onVau
   onVault: () => void
   onLock?: () => void
   mode: WorkspaceMode
-  arenaMode: boolean
   onModeNav: (target: NavTarget) => void
   onNewChat: () => void
   onSettings: () => void
@@ -109,7 +108,7 @@ export default function Sidebar({ projects, activeId, onSelect, onChanged, onVau
         <NavRow
           icon={<MessageSquare size={16} strokeWidth={1.75} aria-hidden="true" />}
           label="General Chat"
-          active={mode === 'general' && !arenaMode}
+          active={mode === 'general'}
           onClick={() => onModeNav('general')}
         />
         <NavRow
@@ -117,12 +116,6 @@ export default function Sidebar({ projects, activeId, onSelect, onChanged, onVau
           label="Coding Studio"
           active={mode === 'studio'}
           onClick={() => onModeNav('studio')}
-        />
-        <NavRow
-          icon={<Columns2 size={16} strokeWidth={1.75} aria-hidden="true" />}
-          label="Arena Compare"
-          active={mode === 'general' && arenaMode}
-          onClick={() => onModeNav('arena')}
         />
       </div>
 
