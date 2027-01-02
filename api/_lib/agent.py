@@ -1,4 +1,5 @@
 """AI DevOps agent: OpenAI-compatible tool-calling loop (Groq by default, any provider via BYOK)."""
+import asyncio
 import json
 import re
 import difflib
@@ -608,20 +609,51 @@ def _demo_repo_context(demo_repo: str | None) -> str:
             "Build command `tsc --noEmit && vite build` exited with code 1. Previous deployment still serves.")
 
 
+def _demo_model(s: dict, override: str | None) -> str:
+    """Provider-compatible model id for the public demo.
+
+    The composer Model picker offers Gemini / Qwen / Llama ids, but those only
+    exist on specific providers — sending a Gemini id to Groq (or an OpenRouter
+    `:free` id to Gemini) 404s and the demo would silently degrade to canned
+    replies. Translate the known picker ids to the configured provider instead;
+    unknown/custom endpoints keep the override exactly as requested.
+    """
+    planner = _resolve_model(s.get("planner_model"), PLANNER_DEFAULT)
+    if not override or not override.strip():
+        return planner
+    ov = override.strip()
+    base = (s.get("ai_base_url") or DEFAULT_BASE).lower()
+    if "openrouter" in base:
+        return "google/gemini-2.5-flash" if ov == "gemini-2.5-flash" else ov
+    if "googleapis" in base:
+        return ov if ov.startswith("gemini") else "gemini-2.5-flash"
+    if "groq" in base:
+        if ov.startswith("gemini") or ov.endswith(":free") or "/" not in ov:
+            return planner
+        return ov
+    return ov
+
+
 async def run_demo_chat(message: str, history: list | None, mode: str, demo_repo: str | None,
                         automation_mode: str | None, model_override: str | None = None) -> dict:
     """Public demo chat over the server's Vault-configured model, strictly read-only.
 
     No tools are ever passed to the LLM and no settings/secrets are returned, so the
-    response cannot mutate GitHub/Vercel or leak the Vault. When no server AI key is
-    configured (or the provider call fails) returns fallback=True with an empty reply so
-    the frontend renders its local canned sandbox reply instead.
+    response cannot mutate GitHub/Vercel or leak the Vault. Never raises: when no
+    server AI key is configured, settings fail to load, or the provider errors/times
+    out, returns fallback=True (source="sandbox") so the frontend renders its local
+    canned sandbox reply instead. A failed call is retried once with the Vault
+    planner model before giving up, and each attempt is capped at 25s so a slow
+    free-tier model degrades to the sandbox reply instead of hanging the page.
     """
-    s = await db.get_settings()
-    model = model_override or _resolve_model(s.get("planner_model"), PLANNER_DEFAULT)
-    base = {"reply": "", "fallback": True, "mode": mode, "usage": _empty_usage(),
+    try:
+        s = await db.get_settings()
+    except Exception:
+        s = {}
+    model = _demo_model(s, model_override)
+    base = {"reply": "", "fallback": True, "source": "sandbox", "mode": mode, "usage": _empty_usage(),
             "model": model, "provider": _provider_label(s.get("ai_base_url"))}
-    if not s.get("ai_api_key"):
+    if not s.get("ai_api_key") or not (message or "").strip():
         return base
     if mode == "studio":
         automation_line = ("Auto-Merge (simulated fixes commit straight to the default branch)"
@@ -635,10 +667,16 @@ async def run_demo_chat(message: str, history: list | None, mode: str, demo_repo
         if isinstance(h, dict) and h.get("role") in ("user", "assistant") and h.get("content"):
             msgs.append({"role": h["role"], "content": str(h["content"])[:1500]})
     msgs.append({"role": "user", "content": message})
-    try:
-        m = await llm(s, model, msgs, None, temperature=0.4 if mode == "general" else 0.3)
-    except Exception as e:
-        return {**base, "error": str(e)[:200]}
-    return {"reply": _strip(m.get("content") or "Done."), "fallback": False, "mode": mode,
-            "usage": m.get("usage") or _empty_usage(), "model": model,
-            "provider": _provider_label(s.get("ai_base_url"))}
+    temperature = 0.4 if mode == "general" else 0.3
+    planner = _resolve_model(s.get("planner_model"), PLANNER_DEFAULT)
+    last_err: Exception | None = None
+    for attempt_model in dict.fromkeys([model, planner]):
+        try:
+            m = await asyncio.wait_for(llm(s, attempt_model, msgs, None, temperature=temperature), timeout=25)
+            return {"reply": _strip(m.get("content") or "Done."), "fallback": False, "source": "ai", "mode": mode,
+                    "usage": m.get("usage") or _empty_usage(), "model": attempt_model,
+                    "provider": _provider_label(s.get("ai_base_url"))}
+        except Exception as e:  # provider down / wrong model id / slow free tier -> next attempt, then sandbox
+            last_err = e
+    err_text = (str(last_err).strip() if last_err else "") or (type(last_err).__name__ if last_err else "unknown error")
+    return {**base, "error": err_text[:200]}

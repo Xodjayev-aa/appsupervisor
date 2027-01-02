@@ -48,9 +48,34 @@ export const api = {
   setActive: (id: string) => req('PUT', `/api/active/${id}`),
   history: () => req<ChatMsg[]>('GET', '/api/history'),
   chat: (message: string, mode: WorkspaceMode = 'studio', model?: string) => req<ChatResult>('POST', '/api/chat', model ? { message, mode, model } : { message, mode }),
-  // Public Judge Demo chat: no auth required; server falls back (fallback=true) when no Vault AI key is set.
-  demoChat: (body: { message: string; history: { role: string; content: string }[]; mode: WorkspaceMode; model?: string; demo_repo?: string | null; automation_mode?: string }) =>
-    req<DemoChatResult>('POST', '/api/demo/chat', body),
+  // Public Judge Demo chat: deliberately NOT routed through req() — no Authorization
+  // header (so an empty/expired token can never 401 or trigger the logout flow),
+  // no token clearing, and a shorter 35s timeout (server caps each AI attempt at 25s
+  // and falls back to fallback=true, so a slow free-tier model degrades gracefully).
+  demoChat: async (body: { message: string; history: { role: string; content: string }[]; mode: WorkspaceMode; model?: string; demo_repo?: string | null; automation_mode?: string }): Promise<DemoChatResult> => {
+    const ctl = new AbortController()
+    const timer = setTimeout(() => ctl.abort(), 35_000)
+    let r: Response
+    try {
+      r = await fetch('/api/demo/chat', {
+        method: 'POST',
+        signal: ctl.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    } catch (e: any) {
+      const err = new Error(e?.name === 'AbortError' ? 'Demo AI took too long to respond.' : 'Network error reaching the demo AI.') as Error & { status?: number }
+      err.status = 0
+      throw err
+    } finally { clearTimeout(timer) }
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) {
+      const err = new Error((j as { detail?: string }).detail || `HTTP ${r.status}`) as Error & { status?: number }
+      err.status = r.status
+      throw err
+    }
+    return j as DemoChatResult
+  },
   arena: (message: string) => req<ArenaResult>('POST', '/api/arena', { message }),
   commitFix: () => req<{ ok: boolean; message: string }>('POST', '/api/commit-fix'),
   audit: () => req<Audit>('POST', '/api/audit'),

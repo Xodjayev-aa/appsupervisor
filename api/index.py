@@ -326,8 +326,8 @@ _DEMO_WINDOW = 3600.0
 _DEMO_MAX_CHARS = 1000
 
 
-def _demo_rate_limited(request: Request) -> bool:
-    """True when this IP already used its hourly demo budget; records the hit otherwise."""
+def _demo_rate_limited(request: Request) -> float:
+    """Seconds until the hourly budget resets (>0 when limited); records the hit when allowed."""
     ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
     if not ip:
         ip = request.client.host if request.client else "unknown"
@@ -335,21 +335,23 @@ def _demo_rate_limited(request: Request) -> bool:
     hits = [t for t in _DEMO_HITS.get(ip, []) if now - t < _DEMO_WINDOW]
     if len(hits) >= _DEMO_LIMIT:
         _DEMO_HITS[ip] = hits
-        return True
+        return max(1.0, _DEMO_WINDOW - (now - hits[0]))
     hits.append(now)
-    _DEMO_HITS[ip] = hits
+    _DEMO_HITS[ip] = hits  # allowed: fall through to the 0.0 return below
     if len(_DEMO_HITS) > 1000:  # opportunistically drop fully-expired IPs so the dict stays bounded
         for k in [k for k, v in _DEMO_HITS.items() if not any(now - t < _DEMO_WINDOW for t in v)]:
             _DEMO_HITS.pop(k, None)
-    return False
+    return 0.0
 
 
 @app.post("/api/demo/chat")  # intentionally PUBLIC (no auth): judges chat with zero setup
 async def demo_chat(body: DemoChatIn, request: Request):
     """Read-only demo sandbox over the server's Vault AI settings. Never exposes settings,
     never passes tools — the LLM only sees simulated demo-repo context (agent.run_demo_chat)."""
-    if _demo_rate_limited(request):
-        raise HTTPException(429, "Demo rate limit reached (20 requests/hour per IP). Please wait a while — the local sandbox reply will be used meanwhile.")
+    retry_after = _demo_rate_limited(request)
+    if retry_after > 0:
+        raise HTTPException(429, "Demo rate limit reached (20 requests/hour per IP). Please wait a while — the local sandbox reply will be used meanwhile.",
+                            headers={"Retry-After": str(int(retry_after))})
     mode = body.mode if body.mode in ("general", "studio") else "studio"
     return await agent.run_demo_chat(
         (body.message or "")[:_DEMO_MAX_CHARS], body.history or [], mode,

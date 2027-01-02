@@ -53,7 +53,9 @@ export default function App() {
   const exitDemo = () => {
     localStorage.removeItem('appsupervisor.demo')
     setDemo(false)
-    setAuthed(false)
+    // Return to wherever the session actually is: a still-valid token goes straight
+    // back to the workspace instead of forcing a re-login after previewing the demo.
+    setAuthed(!!getToken())
   }
 
   useEffect(() => { const h = () => setAuthed(false); window.addEventListener('unauthorized', h); return () => window.removeEventListener('unauthorized', h) }, [])
@@ -166,6 +168,7 @@ export default function App() {
           onModeNav={navMode}
           onNewChat={newChat}
           onSettings={() => setSettingsOpen(true)}
+          onDemo={startDemo}
         />
       </div>
       <main className={`${tab === 'chat' ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-1 flex-col md:flex`}>
